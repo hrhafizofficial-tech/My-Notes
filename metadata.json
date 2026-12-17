@@ -1,0 +1,6 @@
+{
+  "name": "My Notes",
+  "description": "Local-first personal knowledge base and task management app with direct Google Drive sync and encrypted backup.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

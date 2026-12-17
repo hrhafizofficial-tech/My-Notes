@@ -1,0 +1,964 @@
+INVESTIGATION PRO — বাংলা মাস্টার ডেভেলপমেন্ট প্রম্পট
+চূড়ান্ত সংস্করণ v4: Android + PC Web + Google Drive-only Cloud Architecture + Free-tier-first
+
+============================================================
+১. প্রকল্পের লক্ষ্য ও বাধ্যতামূলক নীতি
+============================================================
+
+Investigation Pro একটি ব্যক্তিগত ব্যবহারের অ্যাপ। ব্যবহারকারী একজনই। Android App হবে প্রতিদিনের প্রধান কাজের প্ল্যাটফর্ম। PC Web App হবে সহায়ক প্ল্যাটফর্ম, বিশেষ করে কম্পিউটার থেকে বড় ও একাধিক ফাইল আপলোড, ফাইল ব্যবস্থাপনা এবং একই ডেটা ব্যবহারের জন্য।
+
+প্রকল্পের মূল লক্ষ্য:
+- Android ও PC Web—দুটো থেকেই একই Google Drive Account ব্যবহার করা।
+- PC Web থেকে আপলোড করা ফাইল Google Drive-এ সরাসরি সংরক্ষণ করা।
+- Android App Google Drive থেকে সরাসরি ফাইল খুঁজে পাবে, ফাইলের Metadata Sync করবে এবং প্রয়োজন হলে ফাইল ডাউনলোড করতে পারবে।
+- Web Hosting সাময়িকভাবে অনুপলব্ধ হলেও Android-এর Local কাজ বন্ধ হবে না।
+- কোনো Paid Hosting, Paid Server, Paid API, Billing Account বা স্বয়ংক্রিয় Paid Upgrade ব্যবহার করা যাবে না।
+- Google Drive-এর বিনামূল্যের Account Storage ও API Quota-এর মধ্যে থাকতে হবে।
+- Free Quota শেষ হলে টাকা কাটা বা Paid Plan-এ স্বয়ংক্রিয় Upgrade নয়; সংশ্লিষ্ট Cloud সুবিধা সতর্কবার্তাসহ সীমিত/বন্ধ থাকবে। Local Data অক্ষত থাকবে।
+
+গুরুত্বপূর্ণ: Free Plan-এর সীমা কখনোই শেষ হবে না—এমন নিশ্চয়তা দেওয়া যাবে না। Free Quota ব্যবহার হয়; লক্ষ্য হবে অপচয় কমানো, সীমা পর্যবেক্ষণ এবং সীমা শেষ হলে নিরাপদে Local-Only Mode-এ চলা।
+
+============================================================
+২. অনুমোদিত UI/UX-ই একমাত্র Design Source of Truth
+============================================================
+
+ব্যবহারকারী ইতোমধ্যে বিস্তৃত UI/UX সিদ্ধান্ত অনুমোদন করেছেন। নতুন করে UI/UX ডিজাইন শুরু করা যাবে না। অনুমোদিত স্ক্রিন, নেভিগেশন, কম্পোনেন্ট, নাম, বিন্যাস ও আচরণ অনুসরণ করতে হবে।
+
+- নতুন Dashboard, নতুন Module, নতুন Menu, নতুন Card Pattern বা অপ্রয়োজনীয় Feature উদ্ভাবন করা যাবে না।
+- Android ও Web-এর Layout আলাদা হবে, কিন্তু Design Language ও Theme একই হবে।
+- Android-এর Mobile Layout PC-তে শুধু বড় করে বসানো যাবে না; অনুমোদিত Web Layout অনুসরণ করতে হবে।
+- অপ্রাসঙ্গিক Stock Image বা AI-generated UI mockup ব্যবহার করা যাবে না।
+- কোনো সিদ্ধান্ত অস্পষ্ট হলে কেবল প্রকৃতপক্ষে অনির্ধারিত বিষয়েই প্রশ্ন করতে হবে।
+
+============================================================
+৩. অ্যাপের মূল মডিউল
+============================================================
+
+ঠিক দুটি প্রধান Module:
+১. Knowledge Base / নলেজ ভান্ডার
+২. Task Management / টাস্ক ম্যানেজমেন্ট
+
+Settings অ্যাপ পরিচালনার অংশ; তৃতীয় Module নয়।
+
+আলাদা Case Management, Evidence Management বা Investigation Diary Module তৈরি করা যাবে না, যদি ব্যবহারকারী আলাদাভাবে না চান।
+
+============================================================
+৪. চূড়ান্ত প্রযুক্তিগত Architecture
+============================================================
+
+ANDROID:
+- Kotlin
+- Jetpack Compose
+- Material Design 3
+- Room Database
+- DataStore
+- WorkManager
+- Google Drive API (OAuth 2.0)
+- Android Storage Access Framework
+- Android Notification API
+- FileProvider
+- MVVM / Clean Architecture
+- Hilt ঐচ্ছিক; বাস্তব প্রয়োজন থাকলেই ব্যবহার
+
+PC WEB:
+- Responsive Browser-based Web App
+- Static Frontend Hosting; Vercel বাধ্যতামূলক নয়। Vercel, অন্য উপযুক্ত Static Host অথবা নিজস্ব PC/Local Server—যেকোনোটি ঐচ্ছিকভাবে ব্যবহার করা যাবে।
+- Google OAuth 2.0 + Google Drive API দিয়েই Authentication এবং Shared Data/Metadata Sync বাস্তবায়ন করতে হবে।
+- Browser থেকে Google Drive API-তে সরাসরি OAuth-ভিত্তিক Upload/Download
+- Vercel Function দিয়ে বড় ফাইল Proxy/Upload করা যাবে না
+- Web App-এ স্থায়ী Original File Copy Browser Storage-এ রাখা যাবে না
+- সর্বশেষ Stable Chrome, Edge, Firefox, Safari সমর্থন করতে হবে
+
+SHARED CLOUD:
+- একই অনুমোদিত Google Account
+- একই দৃশ্যমান Google Drive Folder
+- Google Drive-এ Original Files, Backup এবং Drive-side Metadata/Manifest
+- Google Drive-এ Encrypted Backup Snapshot, Versioned Shared Structured Data, Sync Manifest, File Metadata এবং Original Files সংরক্ষণ করতে হবে।
+- Android ও Web উভয় Client-এ সরাসরি Google Drive API Integration থাকতে হবে।
+
+গুরুত্বপূর্ণ Architecture সিদ্ধান্ত:
+A. Android-এর মূল Database Room। Google Drive-ভিত্তিক Architecture-এ Android-এর Notes, Tasks, Categories ও Local Files ব্যবহার করা যাবে।
+B. Android Google Drive API-তে সরাসরি সংযুক্ত থাকবে এবং Drive থেকে ফাইল ও Drive-side Metadata/Manifest পড়তে পারবে।
+C. PC Web App-ও Google Drive API-তে সরাসরি সংযুক্ত থাকবে। Web Hosting চালু থাকা অবস্থায় Drive Upload/Download সরাসরি চলতে পারবে।
+D. Google Drive হবে Android ও Web-এর মধ্যে একমাত্র Shared Cloud Data/Backup Store। Structured Data-ও Versioned JSON/বৈধ ডেটা ফরম্যাটে Drive-এ রাখতে হবে।
+E. Web Frontend Hosting কেবল অ্যাপ পরিবেশনের জন্য। Vercel বাধ্যতামূলক নয় এবং Android App-এর কোনো Runtime Dependency হবে না।
+F. Architecture-এ কোনো Cloud Function, Custom Backend বা Vercel Function প্রয়োজন হবে না। Browser/Android Client OAuth 2.0 দিয়ে সরাসরি Google Drive API ব্যবহার করবে।
+G. Drive API-তে Android ও Web-এর জন্য পৃথক OAuth Client Configuration, Authorized Origins/Redirect URIs এবং নিরাপদ Token Handling করতে হবে। Client Secret কখনো Android বা Browser Bundle-এ রাখা যাবে না।
+H. `drive.file` Scope ব্যবহার করা সম্ভব কি না যাচাই করতে হবে। অ্যাপের তৈরি/ব্যবস্থাপিত ফোল্ডার ও ফাইল অ্যাক্সেসের জন্য উপযুক্ত Scope নির্বাচন করতে হবে; অপ্রয়োজনীয় Full Drive Access চাওয়া যাবে না।
+I. PC Web App থেকে Google Drive-এ সরাসরি Upload হবে; Vercel-এর মাধ্যমে File Bytes পাঠানো হবে না।
+J. Drive Folder-এর ফাইল শুধু Folder Name দেখে অনুমান নয়; Drive File ID, Parent ID, App Metadata এবং Manifest ব্যবহার করে নির্ভরযোগ্যভাবে শনাক্ত করতে হবে।
+
+============================================================
+৫. Free-tier ও শূন্য-খরচের বাধ্যতামূলক নীতি
+============================================================
+
+- কোনো নির্দিষ্ট Hosting Provider বাধ্যতামূলক নয়। Hosting ব্যবহার করলে বিনামূল্যের Static Hosting বেছে নিতে হবে; Vercel ঐচ্ছিক।
+- Google Drive-এর Free Account Storage-এর মধ্যে থাকতে হবে।
+- কোনো Paid Server/VPS/Database/Hosting/Domain বাধ্যতামূলক নয়।
+- কোনো Billing Account যুক্ত করা যাবে না, যদি সেটি Paid Usage চালু করার ঝুঁকি তৈরি করে।
+- কোনো Paid Hosting বা Cloud Database Plan-এ Upgrade করার প্রয়োজন তৈরি করা যাবে না।
+- কোনো Paid Hosting/Backend/Database/API বা Billing Account ব্যবহারকারীর পূর্বানুমতি ছাড়া যুক্ত করা যাবে না।
+- Paid API বা Paid Third-party Service ব্যবহার করা যাবে না।
+- কোনো স্বয়ংক্রিয় Billing, Paid Upgrade বা টাকা কাটার ব্যবস্থা থাকবে না।
+- Free Quota-এর সীমা ও বর্তমান শর্ত বাস্তবায়নের সময় অফিসিয়াল ডকুমেন্টেশন থেকে যাচাই করতে হবে; পুরোনো সংখ্যাকে স্থায়ী ধরে নেওয়া যাবে না।
+- Usage Dashboard/Monitoring এবং সতর্কবার্তা রাখতে হবে।
+- Quota শেষ/সার্ভিস অনুপলব্ধ হলে Cloud Sync Queue Pending থাকবে; Android Local Data মুছে যাবে না।
+- নির্বাচিত Hosting Provider-এর ব্যবহার-শর্ত যাচাই করতে হবে; Hosting বাধ্যতামূলকভাবে Vercel হতে হবে না।
+- Google Drive Free Storage Gmail/Drive/Photos-এর সঙ্গে Shared—এটি Settings-এ ব্যবহারকারীকে জানাতে হবে।
+
+============================================================
+৬. Cloud Failure Independence / Graceful Degradation
+============================================================
+
+এটি প্রকল্পের সবচেয়ে গুরুত্বপূর্ণ Requirement।
+
+পরিস্থিতি ১: Web Hosting বন্ধ বা Quota শেষ:
+- PC Web App সাময়িকভাবে অপ্রাপ্য হতে পারে।
+- Android App স্বাভাবিকভাবে চালু থাকবে।
+- Android Local Database, Notes, Tasks, Knowledge Base ও Local Files কাজ করবে।
+- Android সরাসরি Google Drive API দিয়ে ফাইল/Metadata/Shared Data Sync করতে পারবে, যদি Drive ও Internet সচল থাকে।
+- Hosting Provider পরিবর্তন করলেও Drive Data বা Android App-এর Architecture বদলাতে হবে না।
+
+পরিস্থিতি ২: Google Drive API/Service অনুপলব্ধ বা Quota পূর্ণ:
+- Android Local কাজ চালু থাকবে।
+- নতুন Cloud Upload/Download/Backup/Shared Data Sync Pending হবে।
+- PC Web App-এ Drive-সংক্রান্ত কাজ বন্ধ থাকবে এবং স্পষ্ট Retry বার্তা দেখাবে।
+- কোনো Local Data মুছে ফেলা বা Cloud-এ অসম্পূর্ণ Data-কে Synced দেখানো যাবে না।
+- Drive সচল হলে Manifest/Revision যাচাই করে Conflict-aware Sync পুনরায় শুরু হবে।
+
+পরিস্থিতি ৩: Internet নেই:
+- Android সম্পূর্ণ Local-First কাজ করবে।
+- PC Web App Online-only; ইন্টারনেট না থাকলে কাজ বন্ধ করে Retry বার্তা দেখাবে।
+- Internet ফিরে এলে Android Pending Queue থেকে নিরাপদে Sync করবে।
+
+পরিস্থিতি ৪: OAuth Token Expired/Revoked বা Permission Removed:
+- Android Local কাজ চালু থাকবে।
+- Drive Sync-এর জন্য পুনরায় Google Consent/Login চাইবে।
+- Authentication/Permission Failure-কে Sync Success হিসেবে দেখানো যাবে না।
+- Token বা Recovery Secret Log-এ লেখা যাবে না।
+
+কোনো Cloud/Hosting Failure-এর কারণে Android-এর মূল App বন্ধ, Lock বা Local Data Delete করা যাবে না।
+
+============================================================
+৭. Google Drive Folder Structure
+============================================================
+
+Google Drive-এ দৃশ্যমান Folder:
+
+Google Drive/
+└── Investigation Pro/
+    ├── Knowledge Base/
+    ├── Tasks/
+    ├── Files/
+    ├── Notes/
+    └── Backup & Metadata/
+
+- প্রথমবার সংযোগে Folder না থাকলে তৈরি করতে হবে; থাকলে সেটিই Reuse করতে হবে।
+- একই নামে Duplicate Root Folder তৈরি করা যাবে না।
+- Category/Task-এর ফাইল নির্দিষ্ট Parent Folder বা Parent Metadata অনুযায়ী সংগঠিত হবে।
+- Android ও Web একই Folder IDs/Drive File IDs ব্যবহার করবে।
+- Drive File ID স্থানীয় ও Cloud Metadata-তে সংরক্ষণ করতে হবে।
+- Drive Changes API ও Page Token ব্যবহার করে Delta Sync করতে হবে; প্রতিবার সম্পূর্ণ Drive Scan নয়।
+- API Quota বাঁচাতে Pagination, Delta Token ও Retry Backoff ব্যবহার করতে হবে।
+- Drive API-এর Quota ও Storage Quota আলাদা করে দেখাতে হবে।
+
+============================================================
+৮. Drive Direct Sync ও Metadata Resilience
+============================================================
+
+Android এবং Web—দুই Client-ই Google Drive API সরাসরি ব্যবহার করবে।
+
+প্রতিটি ফাইলের Metadata:
+- Stable Local ID
+- Original Filename
+- Display Name
+- Extension
+- MIME Type
+- Size
+- Parent Category/Task ID
+- Parent Number/Name
+- Drive File ID
+- Drive Parent ID
+- Created/Modified Time
+- Upload/Sync Status
+- Version/Hash (যেখানে বাস্তবসম্মত)
+- Local URI (Android-এ)
+- Storage Status
+
+Drive-এ File Metadata/Manifest সংরক্ষণ করতে হবে, যাতে Android Drive থেকে ফাইলের তালিকা ও Parent Mapping পুনরুদ্ধার করতে পারে।
+
+Manifest/Metadata Update নিরাপদ, Versioned ও Conflict-aware হতে হবে। একই সঙ্গে দুই Client পরিবর্তন করলে Last Write Wins অন্ধভাবে প্রয়োগ করা যাবে না; Conflict শনাক্ত করে নিরাপদে সমাধান করতে হবে।
+
+PC Web থেকে ফাইল Upload:
+১. ব্যবহারকারী Category বা Task নির্বাচন করবে।
+২. ফাইল নির্বাচন/Drag-and-Drop করবে।
+৩. >1 GB ফাইলের ক্ষেত্রে প্রতিটি ফাইলের নাম ও আকার দেখিয়ে আলাদা নিশ্চিতকরণ নেবে।
+৪. Browser থেকে সরাসরি Drive Resumable Upload করবে, যেখানে সমর্থিত।
+৫. Upload সফল হলে Drive File ID ও Metadata সংরক্ষণ করবে।
+৬. Drive Manifest আপডেট করবে।
+৭. Google Drive API-এর মাধ্যমে Versioned Shared Structured Data ও Metadata Sync করবে।
+৮. Google Drive অনুপলব্ধ হলে Sync Queue Pending থাকবে; Android Local Data অক্ষত থাকবে।
+
+Android Background Sync:
+- WorkManager ব্যবহার।
+- Network Constraint ও Battery-friendly Scheduling।
+- Unique Work; Duplicate Worker নয়।
+- Exponential Backoff ও Jitter।
+- Drive Changes API/Page Token দিয়ে Delta Sync।
+- Drive Upload, Shared Data Sync ও Backup-এর Queue/Status আলাদা করে পরিচালনা; তবে একই Drive Store-এ Version/Manifest সমন্বিত রাখতে হবে।
+- Android Background Sync নির্দিষ্ট বিরতিতে চলতে পারে; তাৎক্ষণিক Sync নিশ্চয়তা দেওয়া যাবে না।
+- অ্যাপ খোলা থাকলে প্রয়োজনমতো Sync দ্রুত চালানো যাবে।
+- Mobile Data Sync Settings-এ Enable করলে পরবর্তী Sync-এ Mobile Data অনুমোদিত হবে।
+- Wi-Fi পাওয়া গেলে Wi-Fi অগ্রাধিকার পাবে।
+- >1 GB ফাইলের একবারের নিশ্চিতকরণ বাধ্যতামূলক।
+
+============================================================
+৯. App Purpose ও Navigation
+============================================================
+
+প্রধান দুটি Module:
+১. Knowledge Base
+২. Task Management
+
+Android Bottom Navigation:
+- Home
+- Knowledge
+- Tasks
+- Settings
+
+Tablet: Side Navigation/Navigation Rail।
+
+PC Web Sidebar:
+- Home
+- Knowledge
+- Tasks
+- Settings
+
+Web-এর Main Content ডান পাশে। Header-এ Page Title, Global Search, প্রাসঙ্গিক Action, ছোট Sync Indicator ও Profile Menu।
+
+============================================================
+১০. Dashboard
+============================================================
+
+Dashboard-এ:
+- App Name
+- Global Search
+- Knowledge Base Main Card
+- Task Management Main Card
+- Task Overview: Total, In Progress, Completed, Pending, Overdue, Upcoming Deadlines
+- Recent Activity
+- Summary Cards: Icon উপরে ডানদিকে, সংখ্যা মাঝখানে, Label মাঝখানে
+- Cloud Summary Dashboard-এ নয়; শুধু Settings → Cloud Storage-এ।
+
+Android ও Web-এ একই তথ্য; Web-এ শুধু প্রশস্ত Layout।
+
+============================================================
+১১. Knowledge Base — অনুমোদিত UI
+============================================================
+
+Knowledge Base Home:
+- Header: Title, ছোট Search Icon, ছোট Add (+) Icon।
+- Search চাপলে Input; Plus চাপলে New Category Form।
+- Phone-এ 3-column Compact Grid; Tablet-এ বেশি Column।
+- প্রতিটি Category-তে ঠিক একটি Icon।
+- Icon-এর নিচে Category Name; দুটোই Centered।
+- User-selected Icon ও Color।
+- উদাহরণ: হত্যা, মারামারি, জিডি, ঝগড়া, চুরি, আইন, তদন্ত, জমি, প্রযুক্তি, হিসাব, বই, অন্যান্য।
+- Category Menu: Rename, Change Icon, Change Color, Edit Description, Delete।
+- New Category: Name, Optional Description, Icon, Color।
+- Card Compact; Moderate Colors।
+
+Category Details:
+- Header: Back, Category Icon/Name, Overflow Menu।
+- Description ছোট ও Subtle।
+- ঠিক দুটি Compact Tab: নোট, ফাইল।
+- একটি Note হলে সম্পূর্ণ Note সরাসরি দেখাবে।
+- একাধিক Note হলে সব Note একই Page-এ Full Inline, Newest First।
+- প্রতিটি Note-এর নিজস্ব Edit/Delete Menu।
+- Rich Formatting, Image, Table, Heading সঠিকভাবে Render।
+- আলাদা Note Details Page বা Open Details নয়।
+- New Note-এর Floating Plus; File Tab-এ File Add-এর নিজস্ব Plus।
+- Instructions Tab নয়।
+
+============================================================
+১২. Notes Editor
+============================================================
+
+- Title ও Body
+- Headings, Bold, Italic, Underline
+- Bullets, Numbered List, Checklist
+- Images, Tables, Links
+- Multi-step Undo/Redo
+- Android-এ Room-এ Typing চলাকালে Auto-save
+- Save Now
+- Local Persistence নিশ্চিত না করে Saved দেখানো যাবে না।
+- Local Save ও Cloud Sync আলাদা।
+- Local Save সফল হলে Cloud Sync Queue-তে যাবে।
+- Typing চলাকালে Upload নয়।
+- Status: Saving, Saved, Save Failed, Cloud Pending, Synced।
+- Page ছাড়ার আগে Save নিশ্চিত; Saving হলে অপেক্ষা; Failed হলে Warning/Retry।
+- Web একই Rich Editor; কিন্তু Online-only।
+
+============================================================
+১৩. Task Management
+============================================================
+
+Task List:
+- Android: Card View ও Compact List View; User Switchable।
+- Web: Card View ও Table/List View; User Switchable; Last View মনে রাখবে।
+- Default Sort: Newest Created First।
+- Task Row/Card: Title, Start Date, Optional Deadline, Category, Status, Last Updated।
+- Filters: All, Not Started, In Progress, Pending, Completed, Overdue।
+- Overview: Total, In Progress, Completed, Pending, Overdue।
+- Progress Percentage/Progress Bar নয়।
+
+Create/Edit Task:
+- Required: Title, Start Date।
+- Optional: Detailed Description, Deadline, Knowledge Base Category, Reminder (Enable/Disable, Exact Date/Time)।
+- Create-এর সময় File Attachment নয়।
+- Create-এর সময় আলাদা Progress Entry নয়।
+- New Task উপরে।
+- Android Category Options Room থেকে।
+
+Task Details:
+- Compact।
+- Header: Title ও Overflow।
+- Top Row: ছোট Status Dropdown, Knowledge Base Reference Icon, Reminder Icon, Edit Task Icon।
+- Start/End Date ছোট করে।
+- বড় Description Block নয়।
+- একই Page-এ Notes প্রথমে, Files পরে।
+- একটি Plus Button; Menu-তে ঠিক: Note (নোট যোগ করুন), File (ফাইল যোগ করুন)।
+- Note Entry Interface; File Picker।
+- আলাদা Progress/Update Page/Section নয়; Task Details-এ “অগ্রগতি” নয়।
+- Status: Not Started, In Progress, Pending, Completed।
+- Overdue Deadline/Status থেকে System-calculated।
+- Task Notes/Files Task-এর সঙ্গে Linked; Knowledge Base-এর সঙ্গে মিশবে না।
+- Task Notes Full Inline, Newest First।
+
+============================================================
+১৪. Universal File Management
+============================================================
+
+যেকোনো File Type/Extension সমর্থন:
+PDF, DOC/DOCX, XLS/XLSX, PPT/PPTX, JPG/JPEG/PNG/WebP, Video, Audio, TXT, CSV, JSON, XML, ZIP/RAR, APK, Unknown/Future Format।
+
+- Original Bytes, Filename ও Extension অক্ষত।
+- এক Category/Task-এ একাধিক File।
+- Preview না হলেও Download/Open/External App ব্যবহার করা যাবে।
+- Metadata-তে Local ID, Original Filename, Display Name, Description, Extension, MIME, Size, Local URI, Drive File ID, Timestamps, Storage Status, Upload Status, Version/Hash।
+
+Android File Manager:
+- Light/Colorful Material 3।
+- Rounded Light Cards; Light Blue-tinted Page।
+- PDF Red, Word Blue, Excel Green, Image Orange, Video Purple Icon।
+- Header: Category Name, ছোট Search, ছোট Plus।
+- Compact File Rows।
+- প্রতিটি Row: Type Icon, Filename, Size/Type, একই লাইনে পাশে Status Icon, একটি Share Icon, Three-dot Menu।
+- Status: Local = Phone Icon; Cloud Only = Cloud Icon; Cached = Cloud-download Icon।
+- আলাদা Status Row/Badge নয়।
+- Filename Tap করলে Open; Open Button নয়।
+- Android Native Sharesheet; আলাদা WhatsApp Icon নয়।
+- Menu: Open/Preview, Download, Save to Device, Share, Rename Display Name, Edit Description, Remove Local Copy, Delete from Cloud।
+- Multi-select/Batch Share/Export; Optional ZIP।
+- Public Link Default নয়।
+
+Web File Manager:
+- List View Only; Card View নয়।
+- Android-এর একই Design Language।
+- Filename, Type, Size, Status, Share Icon, Three-dot Menu।
+- Computer Upload এই একই File Manager UI-তে; আলাদা নতুন Design নয়।
+
+File Naming:
+- User short filename দেবে, যেমন FIR।
+- UI-তে FIR.pdf দেখাবে।
+- Local ও Drive Storage Name একই হবে:
+  Parent Number + Parent Name + User Filename Base + Sequential Serial + Extension।
+- উদাহরণ: 05-ভর্তা-FIR-01.pdf
+- একই Parent + একই Base হলে 01, 02, 03।
+- ভিন্ন Base-এর Serial আলাদা।
+- Internal Unique ID দিয়ে একই Display Name আলাদা করা।
+- Rename করলে Original Filename ও Display Name দুটোই পরিবর্তন; Extension অক্ষত; Local/Drive Storage Name Regenerate।
+- Parent বদলালে Prefix/Serial Regenerate।
+- UI-তে Short Display Name থাকবে।
+- Serial থাকায় Routine Duplicate Warning প্রয়োজন নেই।
+
+File Opening:
+- Android PDF ও Image সবসময় External App-এ।
+- অন্য File উপযুক্ত External App/Android Open With।
+- একাধিক Compatible App হলে User নির্বাচন করবে।
+- Compatible App না থাকলে ব্যাখ্যা।
+- Cloud-only File: শুধু নির্বাচিত File Download; Progress দেখাবে; তারপর Open।
+- Original Name/Format অক্ষত।
+- Local File সরাসরি Open।
+- File List-এ শুধু Metadata; Content Preload নয়।
+- Cached File পরেরবার Local থেকে Open।
+- Local Cache Remove করলে Cloud Copy Delete হবে না।
+- Web Download Browser Download System দিয়ে; User Location নির্বাচন করবে।
+- Web-এ In-browser Preview বাধ্যতামূলক নয়।
+- Browser-এ Permanent Original File Copy নয়।
+
+Computer Upload:
+- File Picker, Multiple Selection, Browser-supported Folder Selection, Drag/Drop।
+- Large Files; Per-file ও Overall Batch Progress।
+- Automatic Retry ও Manual Retry।
+- Direct Google Drive Upload।
+- Default Large File Threshold 1 GB।
+- প্রতিটি >1 GB File-এর Filename/Size দেখিয়ে একবার Confirm; Confirm ছাড়া Upload নয়।
+- Multi-select-এ File Count ও Total Size।
+- কোনো File >1 GB হলে সব Large File-এর নাম/আকার দেখাবে।
+- Decline করলে Upload Cancel।
+- বাস্তব সীমা Drive API, Browser, Device, Storage ও Network-এর ওপর নির্ভরশীল।
+
+============================================================
+১৫. Settings
+============================================================
+
+Groups:
+১. Appearance & Personalization: Theme & Appearance, Default Category Icon Style।
+২. Cloud & Storage: Cloud Storage, Sync Preferences, Local Storage & Cache।
+৩. File Preferences: File Opening Preferences, Sharing & Export।
+৪. App Controls: Notifications & Reminders, Security & App Lock, About & App Information।
+
+Cloud Summary শুধু Settings → Cloud Storage-এ।
+
+Themes:
+- Ocean Blue Default
+- Emerald Green
+- Sunset Orange
+- Royal Purple
+- Midnight Navy
+- Teal
+- Rose Pink
+- Mint Green
+- Appearance: Light, Dark, System Default
+- Custom Main Color, Live Preview, Apply Theme, Reset
+- এক সময়ে একটি Active Theme।
+- Android ও Web-এর একই Active Theme; পরিবর্তন দুই দিকে Sync।
+
+Language:
+- Bengali ও English Settings থেকে।
+- Language Preference Android/Web Sync।
+- User Content স্বয়ংক্রিয়ভাবে Translate নয়।
+- Date/Time Display English Only।
+
+Sync Preferences:
+- Text/Metadata Sync: Wi-Fi বা Mobile Data।
+- File Upload: Wi-Fi Preferred।
+- Mobile Data File Upload আলাদা Enable/Disable।
+- Mobile Data Sync Enable করলে পরবর্তী Sync-এ Mobile Data ব্যবহার অনুমোদিত।
+- Wi-Fi থাকলে অগ্রাধিকার।
+- Large File Confirmation ও Size Limit।
+- Pending Queue, Retry, Error Details।
+- Android-এ Local-first; Web Online-only।
+
+============================================================
+১৬. Security ও Account
+============================================================
+
+Android:
+- PIN Only; Biometric নয়।
+- PIN Setup/Change।
+- Configurable App Lock Timeout।
+- Immediate Lock।
+- Repeated Wrong PIN-এ Temporary Lockout।
+- Secure Recovery।
+- Plaintext PIN নয়; Salted Secure Hash ও Platform Secure Storage।
+- Local Data, OAuth Token, File URI ও Sensitive Operation Protect।
+- Google Account Verification সফল হলে New PIN সেট করে Existing Local Data ব্যবহার চালিয়ে যাবে।
+- Google Verification একাই Encrypted Data Decrypt করে—এমন অনুমান নয়; Encryption Key Recovery নিরাপদে ডিজাইন করতে হবে।
+- Security শক্তিশালী করতে হবে; “Impossible to Hack” দাবি নয়।
+
+Web:
+- Google Account Login Only; আলাদা PIN/biometric নয়।
+- Secure Session ও OAuth Token Handling।
+- একই Google Account।
+- Account Change নিরাপদ Settings Flow।
+- Profile: Name, Email, Logout Only।
+- Profile Photo, Account Status, Drive Connection, Last Sync Time Profile-এ নয়।
+- Pending Work/Unsaved Changes থাকলে Logout Warning।
+
+OAuth:
+- Android ও Web-এর জন্য যথাযথ OAuth Client।
+- Client Secret কখনো APK বা Browser JavaScript Bundle-এ নয়।
+- Minimum Scope।
+- Token Secure Storage।
+- Token Revocation/Expiry Handling।
+- OAuth Account Disconnect হলে Local Data Delete নয়।
+
+============================================================
+১৭. Backup, Recycle Bin ও Version History
+============================================================
+
+Backup & Restore:
+- Android ও Web একই Backup Data ব্যবহার করবে।
+- উভয় Platform থেকে Automatic/Manual Backup ও Restore।
+- Automatic Backup শুধু New/Changed Data।
+- Android Offline Pending Queue; Internet ফিরলে Retry।
+- Restore-এর আগে Preview।
+- Replace অথবা Merge।
+- Merge-এ Modified Date/Time অনুযায়ী Latest Version; পুরোনো Version History-তে থাকবে।
+- Folder: Investigation Pro/Backup & Metadata/।
+
+Recycle Bin:
+- Android/Web Shared।
+- Deleted Notes, Tasks, Files 30 দিন Recoverable।
+- দুই Platform থেকে Restore।
+- Early Permanent Delete।
+- 30 দিন পর Auto Permanent Delete।
+- Delete/Restore State Sync।
+- Delete-এর আগে Item/File Name ও Local/Cloud Impact দেখিয়ে Confirmation।
+
+Version History:
+- Android/Web Shared।
+- Supported Data Modification Track।
+- History Sync।
+- Older Version Restore করলে Current Version History-তে সংরক্ষণ।
+- Silent Overwrite নয়।
+
+Export:
+- Notes: PDF ও Word।
+- Tasks: PDF ও Word।
+- Files: Original Format।
+- Complete Backup শুধু Backup & Restore দিয়ে; সাধারণ Export নয়।
+
+New Phone Transfer:
+- Google Drive Restore।
+- Direct Phone-to-phone Transfer: Wi-Fi Direct/Local Wi-Fi ও QR Pairing।
+- Secure Connection, Selection/Size/Progress/Retry।
+
+============================================================
+১৮. Notifications
+============================================================
+
+Android:
+- Task Reminder, Deadline Reminder, Pending Task Notification।
+- Date/Time, Enable/Disable, Permission Status।
+- Android 13+ Notification Permission।
+- Android 12+ Exact Alarm Restrictions।
+- Doze, Battery Optimization, Reboot Rescheduling।
+- WorkManager/AlarmManager যথাযথভাবে।
+- Android Security Restriction Bypass নয়।
+- বিভিন্ন Android Version/Manufacturer-এ Test।
+- 100% Delivery Guarantee নয়।
+
+Web:
+- In-app Notification Only; Browser Desktop Notification নয়।
+- Task, Deadline, Pending Notification।
+- Unread Count, Read/Unread।
+- Click করলে Task Open।
+- Web App বন্ধ থাকলে Notification নয়।
+- Android Notification আলাদা।
+
+============================================================
+১৯. Error Log, Diagnostics ও Data Integrity
+============================================================
+
+- Error Log 30 দিন; পুরোনো Log Auto-delete।
+- User আগে Delete করতে পারবে।
+- Diagnostic Report Create/Export।
+- PIN, Password, OAuth Token বা Sensitive Data Log নয়।
+- Stable Unique IDs।
+- Created/Modified/Deleted Time, Version, Sync Status, Local Reference, Drive File ID।
+- Soft Delete।
+- Duplicate Record/Upload Prevent।
+- Local/Cloud Conflict Safe Reconcile।
+- Silent Data Overwrite নয়।
+- Partial Failure-এ সফল Upload/Sync নষ্ট হবে না।
+
+============================================================
+২০. Web App-এর বিশেষ নিয়ম
+============================================================
+
+- Online-only।
+- Internet Disconnect হলে Message, Action Stop, Retry।
+- Offline Data Entry/Offline Sync Queue নয়।
+- ছোট Top Sync Indicator: Synced, Syncing, Sync Failed; Retry।
+- বড় Sync Dashboard নয়।
+- Loading: Small Logo, App Name, Small Indicator; Heavy Animation নয়।
+- সহজ Localized Error Message।
+- Confirmation Dialog Android-এর মতো।
+- Delete Dialog-এ Filename ও Local/Cloud Effect।
+- Manual Logout Only; Application-level Automatic Session Timeout নয়। তবে Google/OAuth Token Expiry, Revocation বা Security Event হলে পুনরায় Login লাগতে পারে।
+- Profile Menu থেকে Logout।
+- Pending/Unsaved Work থাকলে Warning।
+- Keyboard Shortcuts:
+  Search Ctrl+K / Cmd+K
+  Save Ctrl+S / Cmd+S
+  New Note Ctrl+Shift+N / Cmd+Shift+N
+  New Task Ctrl+Alt+N / Cmd+Option+N
+  Undo Ctrl+Z / Cmd+Z
+  Redo Ctrl+Y / Cmd+Shift+Z
+- Browser/Editor Shortcut Conflict এড়াতে হবে; Help/Settings-এ তালিকা।
+
+============================================================
+২১. Database ও Sync Model
+============================================================
+
+Entities:
+- Categories
+- Tasks
+- Notes
+- Files
+- File Metadata
+- User Settings
+- Sync Queue
+- Backup Metadata
+- Recycle Bin
+- Version History
+- Notifications
+- Error Logs
+
+প্রতিটি Entity-তে উপযুক্তভাবে:
+- Stable ID
+- Created/Modified/Deleted Timestamp
+- Version
+- Sync State
+- Local Storage Reference
+- Cloud Reference
+- Drive File ID (যেখানে প্রযোজ্য)
+
+Android Room হলো Local Source of Truth।
+Google Drive হলো Android ও Web-এর একমাত্র Shared Cloud Data/Backup Store; এতে Original Files, Versioned Structured Data, Encrypted Backup, Manifest ও Metadata থাকবে।
+Android Room হলো প্রতিটি Android Device-এর Local Source of Truth।
+Web Online-only; Google Drive API থেকে Shared Data/Files Load ও Update করবে।
+Sync Engine-এ Idempotency, Delta Sync, Conflict Detection, Retry ও Duplicate Prevention থাকতে হবে।
+
+============================================================
+২২. Development Roadmap
+============================================================
+
+UI/UX Planning ইতোমধ্যে সম্পন্ন। নতুন করে UI/UX Phase শুরু করা যাবে না।
+
+১. অনুমোদিত UI/UX ও সিদ্ধান্তগুলো সাজানো।
+২. Android/Web-এর Approved Screen Reference প্রস্তুত।
+৩. শুধু প্রকৃত অনির্ধারিত Technical Decision সমাধান।
+৪. Database Schema ও Sync Model Finalize।
+৫. Android Local-first Foundation।
+৬. Knowledge Base।
+৭. Task Management।
+৮. Notes Editor।
+৯. File Manager।
+১০. File Naming।
+১১. File Opening ও On-demand Download।
+১২. Local Storage/Cache।
+১৩. Sync Queue ও Conflict Handling।
+১৪. Android Direct Google Drive Integration।
+১৫. Drive Manifest/Metadata Resilience।
+১৬. Google Drive Direct Shared Structured Data Sync।
+১৭. Backup/Restore।
+১৮. Recycle Bin।
+১৯. Version History।
+২০. Security/PIN Recovery।
+২১. Notifications।
+২২. Error Logs/Diagnostics।
+২৩. Android Build/Test।
+২৪. Approved Layout অনুযায়ী PC Web App।
+২৫. Web Direct Google Drive Integration।
+২৬. ঐচ্ছিক Static Web Hosting (Vercel বাধ্যতামূলক নয়)।
+২৭. Drive-based Shared Data Sync ও Conflict Handling।
+২৮. PC Multiple/Large File Upload।
+২৯. Android↔Web Shared Data ও Drive File Sync।
+৩০. Cloud Failure Independence Test।
+৩১. Performance/Quota Optimization।
+৩২. APK ও Web Deployment।
+
+============================================================
+২৩. Testing ও Acceptance Criteria
+============================================================
+
+Android:
+- Install/Launch
+- Room Database
+- Offline Work
+- Notes Auto-save
+- Category/Task CRUD
+- File Select/Open
+- Local Cache
+- Drive-only File Download
+- Direct Drive Sync
+- Internet/Google Drive Unavailable অবস্থায় Android Local Work
+- Web Hosting Provider Unavailable অবস্থায় Android Work
+- Android ও Web-এর Drive-based Shared Data Workflow
+- Upload/Retry
+- Notifications
+- PIN/Recovery
+- Backup/Restore
+- Phone Transfer
+- Theme/Language Sync
+
+Web:
+- নির্বাচিত Static Hosting-এ Web App পরিবেশন (Vercel বাধ্যতামূলক নয়)
+- Google OAuth Login এবং Drive API Permission
+- Sidebar/Responsive Layout
+- Dashboard
+- Knowledge Base
+- Tasks
+- Rich Editor
+- Direct Google Drive Connection
+- Multi-file/Folder/Large Upload
+- >1 GB Confirmation
+- Download/Share
+- Backup/Restore
+- Recycle Bin
+- Version History
+- Logout Warning
+- Supported Browser Compatibility
+
+Shared:
+- Android↔Web Data Sync
+- Android Direct Drive Sync
+- PC Direct Drive Upload
+- Drive-only Sync Test
+- নির্বাচিত Web Hosting Unavailable Simulation
+- Google Drive Unavailable Simulation
+- Internet Disconnect/Restore
+- Drive Manifest Recovery
+- Conflict Handling
+- File Naming
+- Duplicate Prevention
+- Restore
+- Deletion/Recovery
+- Data Integrity
+- No Paid Billing/Upgrade
+
+Final Acceptance:
+১. Android ও PC Web উভয়ই কাজ করবে।
+২. Android Local-first এবং স্বাধীনভাবে ব্যবহারযোগ্য।
+৩. Web Online-only।
+৪. Android ও Web একই Google Drive Account/Folder ব্যবহার করবে।
+৫. PC থেকে Drive-এ সরাসরি File Upload হবে।
+৬. Android সরাসরি Drive থেকে File Metadata/Files Sync করবে।
+৭. Android ও Web-এর Drive-based Shared Data Sync কাজ করবে।
+৮. Vercel অনুপলব্ধ হলেও Android Local কাজ ও Drive Sync বন্ধ হবে না।
+৯. Drive অনুপলব্ধ হলেও Android Local Data অক্ষত থাকবে।
+১০. অনুমোদিত UI/UX অক্ষত থাকবে।
+১১. Knowledge Base ও Task Management সম্পূর্ণ কাজ করবে।
+১২. Notes নির্ভরযোগ্যভাবে Save হবে।
+১৩. Original File Format অক্ষত থাকবে।
+১৪. Multi/Large Upload বাস্তব Platform Limit-এর মধ্যে কাজ করবে।
+১৫. Backup/Restore, Recycle Bin ও Version History কাজ করবে।
+১৬. Security/Recovery কাজ করবে।
+১৭. Notifications Android Restrictions মেনে কাজ করবে।
+১৮. Free Quota Monitoring ও Warning থাকবে।
+১৯. কোনো Paid Billing বা Automatic Upgrade থাকবে না।
+২০. Lightweight ও Reliable Performance থাকবে।
+
+============================================================
+২৪. ডেভেলপারের জন্য চূড়ান্ত নির্দেশ
+============================================================
+
+Investigation Pro-কে এই সম্পূর্ণ অনুমোদিত Specification অনুযায়ী Build করো।
+
+সবচেয়ে গুরুত্বপূর্ণ বিষয়:
+- Android App কোনো Web Hosting Provider-এর ওপর নির্ভরশীল হবে না।
+- Android-এর মূল কাজ কোনো Cloud Database-এর ওপর নির্ভরশীল হবে না।
+- Android ও PC Web উভয়েই সরাসরি একই Google Drive Account/Folder-এর সঙ্গে সংযুক্ত থাকবে।
+- PC Web থেকে আপলোড করা ফাইল Drive-এ থাকবে; Android নিজস্ব Background Sync দিয়ে Drive থেকে File Metadata খুঁজে পাবে।
+- Shared Structured Data, Original Files, Backup, Manifest ও Metadata—সব Cloud Data Google Drive-এ থাকবে।
+- Vercel কেবল ঐচ্ছিক Static Hosting।
+- Hosting/Drive/Internet অনুপলব্ধ হলেও Android Local কাজ চালু থাকবে।
+- Drive সচল থাকলে Android ও Web সরাসরি Drive-এর সঙ্গে কাজ করতে পারবে।
+- Free Plan-এর সীমা অতিক্রম করে কোনো Paid Plan, Billing বা টাকা কাটা যাবে না।
+- Free Quota শেষ হলে সংশ্লিষ্ট Cloud Feature নিরাপদে Pending/Unavailable হবে; Local Data অক্ষত থাকবে।
+- অনুমোদিত UI/UX নতুন করে ডিজাইন করা যাবে না।
+- কোনো Data Loss, Silent Overwrite বা Duplicate Upload গ্রহণযোগ্য নয়।
+- কাজ শুরু করার আগে প্রয়োজনীয় Project Files/Repository পরীক্ষা করো; না থাকলে নতুন Project Scaffold তৈরি করো।
+- প্রতিটি ধাপ Build ও Test করে পরের ধাপে যাও।
+- বাস্তব API/Plan Limitation থাকলে গোপন না করে স্পষ্টভাবে জানাও।
+- User-এর অনুমোদন ছাড়া Paid Service বা নতুন recurring cost যুক্ত করো না।
+- Encrypted Cross-Device Backup Restore-এর জন্য Google Login-এর পাশাপাশি স্বতন্ত্র Secure Recovery Secret/Key Recovery Flow বাধ্যতামূলক; Recovery Secret কখনো Cloud-এ Plaintext রাখা যাবে না।
+
+প্রকল্পের অগ্রাধিকার:
+১. Data Integrity
+২. Android Independence
+৩. Google Drive Direct Integration
+৪. Reliable Save & Sync
+৫. Security
+৬. File Management
+৭. Free-tier Usage Control
+৮. Ease of Use
+৯. Lightweight Performance
+
+এই নির্দেশই Investigation Pro-এর চূড়ান্ত বাংলা Master Development Prompt।
+
+
+
+============================================================
+২৫. Encryption Key Recovery & Secure Cross-Device Decryption
+============================================================
+
+এটি Section ১৭-এর Backup/Restore এবং Section ২৫-এর Local-First Backup Requirement-এর
+সঙ্গে সমন্বিতভাবে বাস্তবায়ন করতে হবে।
+
+১. Google Account Login এবং Encryption Key Recovery আলাদা বিষয়:
+- একই Google Account দিয়ে Login করলে Drive Backup শনাক্ত করা যাবে।
+- কিন্তু শুধু Gmail/OAuth Login-কে Encrypted Backup Decrypt করার অনুমতি বা Key হিসেবে ব্যবহার করা যাবে না।
+- Backup Decrypt করার আগে আলাদা নিরাপদ Key Recovery প্রক্রিয়া সম্পন্ন করতে হবে।
+
+২. Recovery Secret:
+- প্রথমবার Encrypted Backup চালুর সময় ব্যবহারকারীকে একটি Recovery Passphrase অথবা
+  উচ্চ-Entropy Recovery Key/Recovery Code তৈরি ও নিরাপদে সংরক্ষণ করার ব্যবস্থা দিতে হবে।
+- Recovery Secret ব্যবহারকারীকে স্পষ্টভাবে জানাতে হবে যে এটি হারালে এবং অন্য কোনো
+  অনুমোদিত Recovery Copy না থাকলে Encrypted Backup পুনরুদ্ধার অসম্ভব হতে পারে।
+  Analytics, URL বা সাধারণ Cloud Metadata-তে সংরক্ষণ করা যাবে না।
+- Gmail Password, OAuth Access Token বা Refresh Token থেকে সরাসরি Encryption Key
+  তৈরি করা যাবে না।
+
+৩. Key Architecture:
+- Backup Encryption-এর জন্য আলাদা Random Data Encryption Key (DEK) তৈরি করতে হবে।
+- Recovery Secret থেকে উপযুক্ত Key Derivation Function (যেমন Argon2id অথবা
+  PBKDF2-HMAC-SHA-256; নিরাপদ ও সমর্থিত Library অনুযায়ী), unique salt এবং
+  যথাযথ parameters ব্যবহার করে Key Encryption Key (KEK) তৈরি করতে হবে।
+- KEK দিয়ে DEK Wrap/Encrypt করে Drive-এ প্রয়োজনীয় Encrypted Key Envelope ও
+  KDF Metadata রাখা যেতে পারে; Recovery Secret নিজে Drive-এ রাখা যাবে না।
+- Authenticated Encryption (যেমন AES-GCM বা সমমানের যাচাইকৃত পদ্ধতি) ব্যবহার করতে হবে।
+- নিজস্ব Cryptographic Algorithm তৈরি করা যাবে না।
+
+৪. Device ও Web Security:
+- Android-এ Local Key Material Android Keystore-এ সুরক্ষিত রাখতে হবে।
+- নতুন ফোনে Restore-এর জন্য User-এর Recovery Secret অথবা আগে থেকে অনুমোদিত
+  নিরাপদ Key Transfer/Recovery পদ্ধতি প্রয়োজন হবে।
+- Web Version-এ সমর্থিত হলে Web Crypto API ব্যবহার করতে হবে।
+- Recovery Secret বা Decrypted Key Plaintext অবস্থায় Local Storage, IndexedDB,
+  URL, Analytics বা Logs-এ রাখা যাবে না।
+- প্রয়োজন শেষ হলে Sensitive Key Material যতটা সম্ভব Memory থেকে সরিয়ে ফেলতে হবে।
+
+৫. New Phone/Web Login & Restore Flow:
+- একই Google Account দিয়ে Login হলে App Drive-এ Backup Manifest ও Encryption Metadata
+  শনাক্ত করবে।
+- এরপর ব্যবহারকারীকে Recovery Secret দিতে বা অনুমোদিত Secure Recovery Flow সম্পন্ন
+  করতে বলবে।
+- সঠিক Key Recovery, Authentication Tag, Manifest ও Backup Integrity যাচাই সফল হলেই
+  Backup Decrypt এবং Restore করা যাবে।
+- ভুল Recovery Secret, Authentication Failure বা Corrupted Backup হলে Restore বন্ধ হবে।
+- ব্যর্থ Restore-এর কারণে বিদ্যমান Local Data পরিবর্তন বা Delete করা যাবে না।
+
+৬. Recovery Secret Change ও Rotation:
+- Recovery Secret পরিবর্তন/Rotate করার সময় DEK নতুন KEK দিয়ে পুনরায় Wrap করতে হবে।
+- Key Version ও প্রয়োজনীয় KDF Metadata Versioned রাখতে হবে।
+- পুরোনো Backup যেন নতুন Key Version-এর কারণে অপ্রাপ্য না হয়, তা নিশ্চিত করতে হবে।
+- Rotation-এর আগে/পরে Backup Compatibility যাচাই করতে হবে।
+- Recovery Secret Reset করার নামে পুরোনো Key অকার্যকর করে Data Loss ঘটানো যাবে না।
+
+৭. Recovery Limitation ও User Warning:
+- কোনো Backdoor, Developer-held Master Key বা গোপন Server-side Decryption Key রাখা যাবে না।
+- Recovery Secret হারালে কী হতে পারে তা Backup চালুর সময় এবং Settings-এ জানাতে হবে।
+- Recovery Secret-এর নিরাপদ Offline Copy রাখার নির্দেশনা দিতে হবে।
+- Google Account Recovery এবং Backup Encryption Recovery-কে আলাদা প্রক্রিয়া হিসেবে ব্যাখ্যা করতে হবে।
+
+৮. Mandatory Security Tests:
+- সঠিক Recovery Secret দিয়ে নতুন Device-এ Restore।
+- ভুল Recovery Secret দিয়ে Restore প্রত্যাখ্যান।
+- Corrupted/Incomplete Backup প্রত্যাখ্যান।
+- Key Rotation-এর পর পুরোনো ও নতুন Backup Restore Compatibility।
+- Recovery Secret বা Key Logs/Cloud Metadata-তে ফাঁস হচ্ছে কি না পরীক্ষা।
+- Restore Failure-এর পর Existing Local Data অক্ষত আছে কি না পরীক্ষা।
+- Android ও Web উভয় Platform-এ Key Version ও Encryption Compatibility পরীক্ষা।
+
+
+============================================================
+============================================================
+
+ধরে নেওয়া নির্দেশগুলোর পরিবর্তে প্রযোজ্য। কোনো দ্বন্দ্ব থাকলে এই Section এবং Section ৪-এর
+Drive-first সিদ্ধান্ত অগ্রাধিকার পাবে।
+
+১. বাধ্যতামূলক সিদ্ধান্ত:
+- Google Drive হবে Android ও PC Web-এর একমাত্র Shared Cloud Data Store, Backup Store,
+  Original File Store এবং Manifest/Metadata Store।
+  প্রাথমিক Architecture-এ ব্যবহার করা যাবে না।
+- Vercel Hosting/Functions বাধ্যতামূলক নয়। Web App-কে যেকোনো উপযুক্ত Static Hosting,
+  নিজস্ব PC/Local Server বা ভবিষ্যতে অনুমোদিত Hosting-এ পরিবেশন করা যাবে।
+- Vercel কেবল Hosting Provider-এর একটি ঐচ্ছিক বিকল্প; Vercel বন্ধ থাকলে Android-এর কাজ
+  বা Google Drive-এ থাকা Data-এর অস্তিত্ব/অখণ্ডতা ক্ষতিগ্রস্ত হবে না।
+- কোনো Custom Backend/Server বাধ্যতামূলক করা যাবে না।
+
+২. Google Drive-এ Data Layout:
+- Investigation Pro/Backup & Metadata/Shared Data/
+- Investigation Pro/Backup & Metadata/Manifests/
+- Investigation Pro/Backup & Metadata/Change Logs/
+- Investigation Pro/Backup & Metadata/Encrypted Backups/
+- Investigation Pro/Knowledge Base/, Tasks/, Notes/ ও Files/—অনুমোদিত Folder Structure অনুযায়ী।
+- Structured Data-কে Versioned JSON অথবা উপযুক্ত Schema-versioned ফাইলে রাখতে হবে।
+- প্রতিটি Record-এর Stable ID, Schema Version, Created/Modified Timestamp, Revision,
+  Device/Client ID, Tombstone/Delete State এবং Integrity Checksum রাখতে হবে।
+- Manifest-এ Drive File ID, Parent ID, Data Type, Revision, Modified Time, Checksum,
+  Encryption Metadata ও Backup Relationship রাখতে হবে।
+- একই ফাইলের নামের ওপর নির্ভর করা যাবে না; Drive File ID-ই নির্ভরযোগ্য পরিচয়।
+
+৩. Android Local-first ও Shared Cloud Model:
+- Android Room Database-ই Android-এর Local Source of Truth থাকবে।
+- প্রতিটি Local পরিবর্তন প্রথমে Room-এ Transaction-এর মাধ্যমে Save হবে।
+- Save সফল হলে Drive Sync Queue-তে কাজ যোগ হবে; Cloud Failure-এ Local Save কখনো Rollback/Delete করা যাবে না।
+- Drive Sync সফল হলে Revision/Manifest Update হবে।
+- PC Web Online-only হবে এবং Google Drive থেকে সর্বশেষ বৈধ Shared Data Load করবে।
+- Web-এ পরিবর্তন Drive-এ সফলভাবে সংরক্ষিত ও Manifest-এ Commit না হওয়া পর্যন্ত UI-তে
+  Synced দেখানো যাবে না।
+- Android ও Web একই Google Account/Drive Folder ব্যবহার করবে; উভয় Client-এর Drive OAuth
+  Configuration আলাদা হতে পারে, কিন্তু Data Owner/Folder একই থাকবে।
+
+৪. Drive API-কে Database ভেবে ব্যবহার করা যাবে না:
+- Google Drive সাধারণ Transactional Database নয়; একাধিক Client একই সময়ে পরিবর্তন করলে
+  Race Condition হতে পারে।
+- ETag/Revision/Modified Time/Manifest Revision ব্যবহার করে Optimistic Concurrency Check করতে হবে।
+- Upload-এর আগে সর্বশেষ Revision যাচাই করতে হবে; Revision বদলে গেলে পুরোনো Data দিয়ে
+  নীরবে Overwrite করা যাবে না।
+- Conflict হলে দুই সংস্করণ সংরক্ষণ করে Conflict Resolution Queue/UI-তে দেখাতে হবে।
+- Idempotency Key, Stable Record ID, Checksum, Retry with Exponential Backoff,
+  Duplicate Prevention এবং Partial Failure Recovery বাধ্যতামূলক।
+- Drive Changes API/Page Token সমর্থিত ও উপযুক্ত হলে Delta Sync-এ ব্যবহার করতে হবে;
+  Token Expired/Invalid হলে নিরাপদ Full Reconciliation করতে হবে।
+- Manifest Update ও Data File Upload একসঙ্গে Atomic ধরে নেওয়া যাবে না। ধাপে ধাপে Commit
+  State/Recovery Marker ব্যবহার করে অসম্পূর্ণ Sync শনাক্ত ও পুনরুদ্ধার করতে হবে।
+- বড় Data Set হলে একক JSON ফাইল অনির্দিষ্টভাবে বড় করা যাবে না; প্রয়োজনমতো Partition,
+  Snapshot ও Incremental Change Log ব্যবহার করতে হবে।
+
+৫. Backup ও Restore:
+- Encrypted Backup Snapshot এবং Shared Data Sync আলাদা Workflow হবে।
+- Automatic Backup-এর Default Interval ৩ দিন; ব্যবহারকারী চাইলে ৪ দিন বা Manual Only
+  নির্বাচন করতে পারবেন।
+- Android WorkManager দিয়ে Periodic Backup Schedule করতে হবে; Android Battery/Doze/
+  Manufacturer Restriction-এর কারণে একদম নির্দিষ্ট সময়ে চলার নিশ্চয়তা দেওয়া যাবে না।
+- New Phone/Web-এ Google Login-এর পর Drive Backup Manifest শনাক্ত করতে হবে।
+- Encrypted Backup হলে Section ২৫-এর Recovery Secret ছাড়া Decrypt করা যাবে না।
+- Restore-এর আগে Preview, Backup Date, Device, Data Version, Size এবং Replace/Merge
+  নির্বাচন দেখাতে হবে।
+- Restore-এর আগে বর্তমান Local Data-এর Safety Snapshot নিতে হবে; সফল Validation ছাড়া
+  Existing Data Replace/Delete করা যাবে না।
+
+৬. OAuth ও Permission:
+- Google OAuth 2.0 ব্যবহার করতে হবে; Gmail Login নিজে Drive Permission দেয় না।
+- Drive API Scope যতটা সম্ভব সীমিত রাখতে হবে; App-created/managed files ও folder access-এর
+  জন্য উপযুক্ত Scope নির্বাচন এবং Restore Discovery বাস্তবে Test করতে হবে।
+- Android ও Web-এর OAuth Client ID আলাদা হতে পারে; Client Secret কখনো APK/Browser Bundle-এ
+  রাখা যাবে না।
+- Access/Refresh Token নিরাপদে সংরক্ষণ ও Revocation/Expiry Handling করতে হবে।
+- Google Account Login সফল হলেও Drive Scope Consent না থাকলে Drive Data Access সফল
+  হয়েছে বলে দেখানো যাবে না।
+
+৭. Service Independence:
+  Workflow কাজ করতে হবে।
+- Vercel না থাকলেও Android App এবং Google Drive Data অক্ষত ও ব্যবহারযোগ্য থাকবে।
+- Hosting না থাকলে Web UI পরিবেশন নাও হতে পারে; তবে Drive-এ Data সংরক্ষিত থাকবে এবং
+  অন্য অনুমোদিত Hosting/Local Server থেকে Web App চালু করা সম্ভব হবে।
+- Internet/Drive API Quota/Google Service unavailable হলে Android Local Work চলবে;
+  Cloud Queue Pending থাকবে এবং পরে Retry হবে।
+- Paid Service, Billing Account বা Automatic Upgrade যুক্ত করা যাবে না।
+
+৮. Acceptance Tests:
+- Vercel ছাড়াই Local/অন্য Static Hosting-এ Web App চালানো।
+- Android Offline CRUD, Room Persistence ও পরবর্তী Drive Sync।
+- Web থেকে Drive-এ Data/File Update এবং Android-এ তা শনাক্ত।
+- একই Record দুই Device-এ একসঙ্গে Edit করলে Conflict Detection; Silent Overwrite নয়।
+- Network Drop/Quota Error/Expired OAuth/Expired Change Token/Partial Upload-এর Recovery।
+- Backup Manifest, Checksum, Encryption Tag ও Restore Integrity Validation।
+- Failed Restore-এ Existing Local Data অপরিবর্তিত থাকা।
+
+============================================================
+চূড়ান্ত Architecture Override
+============================================================
+
+Investigation Pro-এর প্রাথমিক ও বাধ্যতামূলক Cloud Architecture হলো Google Drive-only।
+দিয়েই Login/Consent, Shared Structured Data, Original File, Backup, Manifest, Restore এবং
+Cross-Device Sync বাস্তবায়ন করতে হবে। Web Hosting প্রয়োজন হলে Vercel ছাড়াও উপযুক্ত Static
+Hosting বা Local Server ব্যবহার করা যাবে। Android Local-first Independence, Encryption Key
+Recovery, Conflict Safety এবং No Paid Dependency—এই নীতিগুলো কোনো অবস্থায় লঙ্ঘন করা যাবে না।
