@@ -125,7 +125,11 @@ class NoteEditorViewModel(private val container: AppContainer) : ViewModel() {
         onBodyChanged(updated)
     }
 
-    fun insertImageFromUri(context: Context, uri: Uri) {
+    fun insertImageFromUri(
+        context: Context,
+        uri: Uri,
+        onImageMarkdown: ((String) -> Unit)? = null
+    ) {
         viewModelScope.launch {
             runCatching {
                 val dir = File(context.filesDir, "note_images").apply { mkdirs() }
@@ -133,7 +137,12 @@ class NoteEditorViewModel(private val container: AppContainer) : ViewModel() {
                 context.contentResolver.openInputStream(uri)?.use { input ->
                     FileOutputStream(dest).use { output -> input.copyTo(output) }
                 }
-                insertSnippet("![Image](${dest.absolutePath})")
+                val markdown = "![Image](${dest.absolutePath})"
+                if (onImageMarkdown != null) {
+                    onImageMarkdown(markdown)
+                } else {
+                    insertSnippet(markdown)
+                }
             }
         }
     }

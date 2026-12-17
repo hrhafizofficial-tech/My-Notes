@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -12,8 +15,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -34,16 +41,27 @@ fun CloudStorageScreen(
     syncStatus: SyncStatus,
     queue: List<SyncQueueEntity>,
     conflicts: List<ConflictEntity>,
+    appSigningSha1: String,
     onBack: () -> Unit,
     onConnectGoogleDrive: () -> Unit,
     onDisconnectGoogle: () -> Unit,
     onSyncNow: () -> Unit,
-    onResolveConflict: (ConflictEntity, Boolean) -> Unit
+    onResolveConflict: (ConflictEntity, Boolean) -> Unit,
+    onCopiedMessage: (String) -> Unit
 ) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text(strings.cloudStorage) },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    titleContentColor = Color.White,
+                    navigationIconContentColor = Color.White,
+                    actionIconContentColor = Color.White
+                ),
+                title = { Text(strings.cloudStorage, fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
                 }
@@ -72,6 +90,24 @@ fun CloudStorageScreen(
                             Text("Not connected. Android works 100% offline/local-first without Drive.", style = MaterialTheme.typography.bodySmall)
                             Button(onClick = onConnectGoogleDrive, modifier = Modifier.testTag("cloud_connect_drive_btn")) {
                                 Text("Connect Google Drive")
+                            }
+                            HorizontalDivider()
+                            Text(
+                                "If you see 'unregistered on api console', register an Android OAuth Client ID in Google Cloud Console (Project: gen-lang-client-0868240688) and enable Google Drive API:",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text("Package: ${context.packageName}", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                            Text("SHA-1: $appSigningSha1", style = MaterialTheme.typography.labelSmall)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = {
+                                    clipboard.setText(AnnotatedString(context.packageName))
+                                    onCopiedMessage("Package name copied")
+                                }) { Text("Copy Package") }
+                                OutlinedButton(onClick = {
+                                    clipboard.setText(AnnotatedString(appSigningSha1))
+                                    onCopiedMessage("SHA-1 copied")
+                                }) { Text("Copy SHA-1") }
                             }
                         }
                     }
@@ -152,18 +188,32 @@ fun BackupRestoreScreen(
     onRotatePassphrase: (String, String) -> Unit,
     onUpdateInterval: (Int) -> Unit,
     onCreateBackupNow: () -> Unit,
-    onRestoreBackup: (BackupPreviewInfo, String, RestoreMode) -> Unit
+    onRestoreBackup: (BackupPreviewInfo, String, RestoreMode) -> Unit,
+    onShareBackupFile: (BackupPreviewInfo) -> Unit,
+    onImportBackupFile: (Uri) -> Unit
 ) {
     LaunchedEffect(Unit) { onRefreshBackups() }
+
+    val importBackupPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) onImportBackupFile(uri)
+    }
 
     var showSetupPassDialog by remember { mutableStateOf(false) }
     var showRotatePassDialog by remember { mutableStateOf(false) }
     var restoreTarget by remember { mutableStateOf<BackupPreviewInfo?>(null) }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text(strings.backupRestore) },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    titleContentColor = Color.White,
+                    navigationIconContentColor = Color.White
+                ),
+                title = { Text(strings.backupRestore, fontWeight = FontWeight.Bold) },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } }
             )
         }
@@ -211,8 +261,13 @@ fun BackupRestoreScreen(
                             Button(
                                 onClick = onCreateBackupNow,
                                 enabled = prefs.hasRecoveryPassphrase
-                            ) { Text("Create Encrypted Backup Now") }
+                            ) { Text("Create Encrypted Backup") }
                             OutlinedButton(onClick = onRefreshBackups) { Text("Scan Drive") }
+                        }
+                        OutlinedButton(onClick = { importBackupPicker.launch(arrayOf("application/json", "*/*")) }) {
+                            Icon(Icons.Filled.FileOpen, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Import Backup File (.enc.json)")
                         }
                     }
                 }
@@ -231,7 +286,14 @@ fun BackupRestoreScreen(
                             Text("${b.deviceName} • ${DateFormatters.formatDateTime(b.createdAt)}", style = MaterialTheme.typography.labelSmall)
                             Text("${b.recordCount} records • ${DateFormatters.formatBytes(b.sizeBytes)} • Key v${b.keyVersion}", style = MaterialTheme.typography.labelSmall)
                         }
-                        Button(onClick = { restoreTarget = b }) { Text(strings.restore) }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (b.driveFileId == null) {
+                                IconButton(onClick = { onShareBackupFile(b) }) {
+                                    Icon(Icons.Filled.Share, contentDescription = "Share / Save Backup")
+                                }
+                            }
+                            Button(onClick = { restoreTarget = b }) { Text(strings.restore) }
+                        }
                     }
                 }
             }
@@ -328,9 +390,15 @@ fun RecycleBinScreen(
     onPermanentDelete: (String, String) -> Unit
 ) {
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text(strings.recycleBin) },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    titleContentColor = Color.White,
+                    navigationIconContentColor = Color.White
+                ),
+                title = { Text(strings.recycleBin, fontWeight = FontWeight.Bold) },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } }
             )
         }
@@ -387,9 +455,15 @@ fun VersionHistoryScreen(
     onRestoreVersion: (VersionHistoryEntity) -> Unit
 ) {
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text(strings.versionHistory) },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    titleContentColor = Color.White,
+                    navigationIconContentColor = Color.White
+                ),
+                title = { Text(strings.versionHistory, fontWeight = FontWeight.Bold) },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } }
             )
         }
@@ -399,7 +473,10 @@ fun VersionHistoryScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             items(entries, key = { it.id }) { e ->
-                Card(shape = RoundedCornerShape(12.dp)) {
+                Card(
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -427,13 +504,24 @@ fun DiagnosticsScreen(
     onExportReport: () -> Unit
 ) {
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text(strings.errorLogsDiagnostics) },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    titleContentColor = Color.White,
+                    navigationIconContentColor = Color.White,
+                    actionIconContentColor = Color.White
+                ),
+                title = { Text(strings.errorLogsDiagnostics, fontWeight = FontWeight.Bold) },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
                 actions = {
-                    TextButton(onClick = onExportReport) { Text("Export") }
-                    TextButton(onClick = onClearLogs) { Text("Clear") }
+                    TextButton(onClick = onExportReport, colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) {
+                        Text("Export", fontWeight = FontWeight.SemiBold)
+                    }
+                    TextButton(onClick = onClearLogs, colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) {
+                        Text("Clear", fontWeight = FontWeight.SemiBold)
+                    }
                 }
             )
         }
@@ -480,9 +568,15 @@ fun PhoneTransferScreen(
     }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text(strings.newPhoneTransfer) },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    titleContentColor = Color.White,
+                    navigationIconContentColor = Color.White
+                ),
+                title = { Text(strings.newPhoneTransfer, fontWeight = FontWeight.Bold) },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } }
             )
         }

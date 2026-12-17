@@ -62,25 +62,26 @@ object RichNoteParser {
     }
 
     fun fromMarkup(raw: String): RichNoteDocument {
-        val lines = raw.lines()
+        val lines = raw.split('\n')
         val blocks = mutableListOf<RichNoteBlock>()
         var i = 0
         while (i < lines.size) {
             val line = lines[i]
+            val trimmedStart = line.trimStart()
             val trimmed = line.trim()
             when {
-                trimmed.startsWith("# ") -> blocks.add(RichNoteBlock("H1", trimmed.removePrefix("# ")))
-                trimmed.startsWith("## ") -> blocks.add(RichNoteBlock("H2", trimmed.removePrefix("## ")))
-                trimmed.startsWith("### ") -> blocks.add(RichNoteBlock("H3", trimmed.removePrefix("### ")))
-                trimmed.startsWith("- [x] ", ignoreCase = true) -> blocks.add(
-                    RichNoteBlock("CHECKBOX", trimmed.substring(6), checked = true)
+                trimmedStart.startsWith("### ") -> blocks.add(RichNoteBlock("H3", trimmedStart.removePrefix("### ")))
+                trimmedStart.startsWith("## ") -> blocks.add(RichNoteBlock("H2", trimmedStart.removePrefix("## ")))
+                trimmedStart.startsWith("# ") -> blocks.add(RichNoteBlock("H1", trimmedStart.removePrefix("# ")))
+                trimmedStart.startsWith("- [x] ", ignoreCase = true) -> blocks.add(
+                    RichNoteBlock("CHECKBOX", trimmedStart.substring(6), checked = true)
                 )
-                trimmed.startsWith("- [ ] ") -> blocks.add(
-                    RichNoteBlock("CHECKBOX", trimmed.substring(6), checked = false)
+                trimmedStart.startsWith("- [ ] ") -> blocks.add(
+                    RichNoteBlock("CHECKBOX", trimmedStart.substring(6), checked = false)
                 )
-                trimmed.startsWith("- ") -> blocks.add(RichNoteBlock("BULLET", trimmed.removePrefix("- ")))
-                trimmed.matches(Regex("^\\d+\\.\\s+.*")) -> {
-                    val content = trimmed.replaceFirst(Regex("^\\d+\\.\\s+"), "")
+                trimmedStart.startsWith("- ") -> blocks.add(RichNoteBlock("BULLET", trimmedStart.removePrefix("- ")))
+                trimmedStart.matches(Regex("^\\d+\\.\\s.*")) -> {
+                    val content = trimmedStart.replaceFirst(Regex("^\\d+\\.\\s+"), "")
                     blocks.add(RichNoteBlock("NUMBERED", content))
                 }
                 trimmed.startsWith("![") && trimmed.contains("](") && trimmed.endsWith(")") -> {
@@ -128,11 +129,16 @@ object RichNoteParser {
     }
 
     fun toPlainPreview(doc: RichNoteDocument): String {
+        val linkRegex = Regex("\\[([^\\]]+)\\]\\((https?://[^)]+)\\)")
         return doc.blocks.joinToString(" ") { b ->
             when (b.type) {
                 "TABLE" -> b.rows.flatten().joinToString(" ")
                 "IMAGE" -> "[Image] ${b.text}"
-                else -> b.text.replace("**", "").replace("__", "").replace("_", "")
+                else -> b.text
+                    .replace(linkRegex, "$1")
+                    .replace("**", "")
+                    .replace("__", "")
+                    .replace("_", "")
             }
         }.trim().take(180)
     }
@@ -222,27 +228,27 @@ fun RichNoteInlineRenderer(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
-                                .clip(RoundedCornerShape(8.dp))
+                                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(10.dp))
                         ) {
                             block.rows.forEachIndexed { rIdx, row ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .background(
-                                            if (rIdx == 0) MaterialTheme.colorScheme.surfaceVariant
+                                            if (rIdx == 0) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
                                             else MaterialTheme.colorScheme.surface
                                         )
                                 ) {
                                     row.forEach { cell ->
                                         Text(
                                             text = cell,
-                                            style = if (rIdx == 0) MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                                            style = if (rIdx == 0) MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
                                             else MaterialTheme.typography.bodyMedium,
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .border(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
-                                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                                                .border(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+                                                .padding(horizontal = 10.dp, vertical = 8.dp)
                                         )
                                     }
                                 }
@@ -315,45 +321,74 @@ fun RichNoteInlineRenderer(
 
 private fun parseInlineSpans(text: String): AnnotatedString {
     return buildAnnotatedString {
-        var idx = 0
-        while (idx < text.length) {
-            when {
-                text.startsWith("**", idx) -> {
-                    val end = text.indexOf("**", idx + 2)
-                    if (end > idx + 2) {
-                        withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
-                            append(text.substring(idx + 2, end))
-                        }
-                        idx = end + 2
-                    } else {
-                        append(text[idx]); idx++
+        appendInlineFormatted(text)
+    }
+}
+
+private val inlineLinkRegex = Regex("^\\[([^\\]]+)\\]\\((https?://[^)]+)\\)")
+
+private fun AnnotatedString.Builder.appendInlineFormatted(text: String) {
+    var idx = 0
+    while (idx < text.length) {
+        when {
+            text.startsWith("**", idx) -> {
+                val end = text.indexOf("**", idx + 2)
+                if (end > idx + 2) {
+                    withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+                        appendInlineFormatted(text.substring(idx + 2, end))
                     }
-                }
-                text.startsWith("__", idx) -> {
-                    val end = text.indexOf("__", idx + 2)
-                    if (end > idx + 2) {
-                        withStyle(SpanStyle(textDecoration = TextDecoration.Underline)) {
-                            append(text.substring(idx + 2, end))
-                        }
-                        idx = end + 2
-                    } else {
-                        append(text[idx]); idx++
-                    }
-                }
-                text.startsWith("_", idx) -> {
-                    val end = text.indexOf("_", idx + 1)
-                    if (end > idx + 1) {
-                        withStyle(SpanStyle(fontStyle = FontStyle.Italic)) {
-                            append(text.substring(idx + 1, end))
-                        }
-                        idx = end + 1
-                    } else {
-                        append(text[idx]); idx++
-                    }
-                }
-                else -> {
+                    idx = end + 2
+                } else {
                     append(text[idx]); idx++
                 }
+            }
+            text.startsWith("__", idx) -> {
+                val end = text.indexOf("__", idx + 2)
+                if (end > idx + 2) {
+                    withStyle(SpanStyle(textDecoration = TextDecoration.Underline)) {
+                        appendInlineFormatted(text.substring(idx + 2, end))
+                    }
+                    idx = end + 2
+                } else {
+                    append(text[idx]); idx++
+                }
+            }
+            text.startsWith("_", idx) -> {
+                var search = idx + 1
+                var end = -1
+                while (search < text.length) {
+                    if (text[search] == '_' &&
+                        text[search - 1] != '_' &&
+                        (search + 1 >= text.length || text[search + 1] != '_')
+                    ) {
+                        end = search
+                        break
+                    }
+                    search++
+                }
+                if (end > idx + 1) {
+                    withStyle(SpanStyle(fontStyle = FontStyle.Italic)) {
+                        appendInlineFormatted(text.substring(idx + 1, end))
+                    }
+                    idx = end + 1
+                } else {
+                    append(text[idx]); idx++
+                }
+            }
+            text[idx] == '[' -> {
+                val linkMatch = inlineLinkRegex.find(text.substring(idx))
+                if (linkMatch != null) {
+                    val label = linkMatch.groupValues[1]
+                    withStyle(SpanStyle(textDecoration = TextDecoration.Underline, fontWeight = FontWeight.Medium)) {
+                        append(label)
+                    }
+                    idx += linkMatch.value.length
+                } else {
+                    append(text[idx]); idx++
+                }
+            }
+            else -> {
+                append(text[idx]); idx++
             }
         }
     }

@@ -2,6 +2,7 @@ package com.example
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -46,7 +47,9 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
         val app = application as InvestigationApp
         val initialTaskId = intent?.getStringExtra(TaskReminderScheduler.EXTRA_TASK_ID)
 
@@ -251,58 +254,77 @@ private fun InvestigationProShell(
         val useRail = maxWidth >= 600.dp
 
         Scaffold(
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            containerColor = MaterialTheme.colorScheme.background,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
                 if (isTopLevel && !useRail) {
-                    NavigationBar {
-                        NavigationBarItem(
-                            selected = currentDest?.hasRoute<AppRoute.Home>() == true,
-                            onClick = { navigateTopLevel(AppRoute.Home) },
-                            icon = {
-                                Icon(
-                                    if (currentDest?.hasRoute<AppRoute.Home>() == true) Icons.Filled.Home else Icons.Outlined.Home,
-                                    strings.navHome
-                                )
-                            },
-                            label = { Text(strings.navHome) },
-                            modifier = Modifier.testTag("nav_home")
-                        )
-                        NavigationBarItem(
-                            selected = currentDest?.hasRoute<AppRoute.Knowledge>() == true,
-                            onClick = { navigateTopLevel(AppRoute.Knowledge) },
-                            icon = {
-                                Icon(
-                                    if (currentDest?.hasRoute<AppRoute.Knowledge>() == true) Icons.AutoMirrored.Filled.LibraryBooks else Icons.AutoMirrored.Outlined.LibraryBooks,
-                                    strings.navKnowledge
-                                )
-                            },
-                            label = { Text(strings.navKnowledge) },
-                            modifier = Modifier.testTag("nav_knowledge")
-                        )
-                        NavigationBarItem(
-                            selected = currentDest?.hasRoute<AppRoute.Tasks>() == true,
-                            onClick = { navigateTopLevel(AppRoute.Tasks) },
-                            icon = {
-                                Icon(
-                                    if (currentDest?.hasRoute<AppRoute.Tasks>() == true) Icons.Filled.TaskAlt else Icons.Outlined.TaskAlt,
-                                    strings.navTasks
-                                )
-                            },
-                            label = { Text(strings.navTasks) },
-                            modifier = Modifier.testTag("nav_tasks")
-                        )
-                        NavigationBarItem(
-                            selected = currentDest?.hasRoute<AppRoute.Settings>() == true,
-                            onClick = { navigateTopLevel(AppRoute.Settings) },
-                            icon = {
-                                Icon(
-                                    if (currentDest?.hasRoute<AppRoute.Settings>() == true) Icons.Filled.Settings else Icons.Outlined.Settings,
-                                    strings.navSettings
-                                )
-                            },
-                            label = { Text(strings.navSettings) },
-                            modifier = Modifier.testTag("nav_settings")
-                        )
+                    val navItemColors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Column {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 0.dp
+                        ) {
+                            NavigationBarItem(
+                                selected = currentDest?.hasRoute<AppRoute.Home>() == true,
+                                onClick = { navigateTopLevel(AppRoute.Home) },
+                                colors = navItemColors,
+                                icon = {
+                                    Icon(
+                                        if (currentDest?.hasRoute<AppRoute.Home>() == true) Icons.Filled.Home else Icons.Outlined.Home,
+                                        strings.navHome
+                                    )
+                                },
+                                label = { Text(strings.navHome) },
+                                modifier = Modifier.testTag("nav_home")
+                            )
+                            NavigationBarItem(
+                                selected = currentDest?.hasRoute<AppRoute.Knowledge>() == true,
+                                onClick = { navigateTopLevel(AppRoute.Knowledge) },
+                                colors = navItemColors,
+                                icon = {
+                                    Icon(
+                                        if (currentDest?.hasRoute<AppRoute.Knowledge>() == true) Icons.AutoMirrored.Filled.LibraryBooks else Icons.AutoMirrored.Outlined.LibraryBooks,
+                                        strings.navKnowledge
+                                    )
+                                },
+                                label = { Text(strings.navKnowledge) },
+                                modifier = Modifier.testTag("nav_knowledge")
+                            )
+                            NavigationBarItem(
+                                selected = currentDest?.hasRoute<AppRoute.Tasks>() == true,
+                                onClick = { navigateTopLevel(AppRoute.Tasks) },
+                                colors = navItemColors,
+                                icon = {
+                                    Icon(
+                                        if (currentDest?.hasRoute<AppRoute.Tasks>() == true) Icons.Filled.TaskAlt else Icons.Outlined.TaskAlt,
+                                        strings.navTasks
+                                    )
+                                },
+                                label = { Text(strings.navTasks) },
+                                modifier = Modifier.testTag("nav_tasks")
+                            )
+                            NavigationBarItem(
+                                selected = currentDest?.hasRoute<AppRoute.Settings>() == true,
+                                onClick = { navigateTopLevel(AppRoute.Settings) },
+                                colors = navItemColors,
+                                icon = {
+                                    Icon(
+                                        if (currentDest?.hasRoute<AppRoute.Settings>() == true) Icons.Filled.Settings else Icons.Outlined.Settings,
+                                        strings.navSettings
+                                    )
+                                },
+                                label = { Text(strings.navSettings) },
+                                modifier = Modifier.testTag("nav_settings")
+                            )
+                        }
                     }
                 }
             }
@@ -567,11 +589,13 @@ private fun InvestigationProShell(
                             syncStatus = syncStatus,
                             queue = syncQueue,
                             conflicts = conflicts,
+                            appSigningSha1 = remember { mainViewModel.getAppSigningSha1() },
                             onBack = { navController.popBackStack() },
                             onConnectGoogleDrive = onConnectGoogleDrive,
                             onDisconnectGoogle = { mainViewModel.disconnectGoogleAccount() },
                             onSyncNow = { mainViewModel.syncNow() },
-                            onResolveConflict = { c, keepLocal -> mainViewModel.resolveConflict(c, keepLocal) }
+                            onResolveConflict = { c, keepLocal -> mainViewModel.resolveConflict(c, keepLocal) },
+                            onCopiedMessage = { mainViewModel.emitMessage(it) }
                         )
                     }
 
@@ -586,7 +610,9 @@ private fun InvestigationProShell(
                             onRotatePassphrase = { oldP, newP -> mainViewModel.rotateRecoveryPassphrase(oldP, newP) },
                             onUpdateInterval = { days -> mainViewModel.updateBackupInterval(context, days, true) },
                             onCreateBackupNow = { mainViewModel.createBackupNow() },
-                            onRestoreBackup = { b, p, mode -> mainViewModel.restoreBackup(b, p, mode) }
+                            onRestoreBackup = { b, p, mode -> mainViewModel.restoreBackup(b, p, mode) },
+                            onShareBackupFile = { mainViewModel.shareBackupFile(it) },
+                            onImportBackupFile = { mainViewModel.importBackupFromUri(it) }
                         )
                     }
 

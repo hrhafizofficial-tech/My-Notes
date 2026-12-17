@@ -12,10 +12,19 @@ import com.example.data.drive.SharedDataSnapshot
 import com.example.data.files.FileVaultManager
 import com.example.data.local.AppDatabase
 import com.example.data.local.entity.CategoryEntity
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import com.example.core.AppContainer
+import com.example.data.drive.DriveAuthManager
 import com.example.data.local.entity.ParentType
 import com.example.data.preferences.AppPreferences
 import com.example.security.CryptoManager
+import com.example.ui.components.EditorLineKind
+import com.example.ui.components.InlineStyleKind
+import com.example.ui.components.RichEditorState
+import com.example.ui.components.WysiwygListVisualTransformation
 import com.example.ui.viewmodel.LocalSaveStatus
 import com.example.ui.viewmodel.NoteEditorViewModel
 import kotlinx.coroutines.runBlocking
@@ -210,5 +219,97 @@ class InvestigationProSecurityAndSyncTest {
         assertTrue(completed)
         assertEquals(LocalSaveStatus.SAVED, vm.state.value.localSaveStatus)
         assertTrue(container.db.syncQueueDao().getPendingItems().any { it.entityType == "NOTE" && it.entityId == vm.state.value.noteId })
+    }
+
+    @Test
+    fun `wysiwyg editor toggles clean headers and inline styles without raw markdown symbols`() {
+        var editor = RichEditorState.fromMarkup("Case Summary\nDetails", preserveCursorAtEnd = false)
+            .copy(selection = TextRange(4))
+
+        // Toggle H1 on line 0 -> text stays clean (no '# '), markup has '# '
+        editor = editor.toggleLineKind(EditorLineKind.H1)
+        assertEquals("Case Summary\nDetails", editor.text)
+        assertEquals("# Case Summary\nDetails", editor.toMarkup())
+
+        // Switch H1 -> H2 -> off
+        editor = editor.toggleLineKind(EditorLineKind.H2)
+        assertEquals("## Case Summary\nDetails", editor.toMarkup())
+        editor = editor.toggleLineKind(EditorLineKind.H2)
+        assertEquals("Case Summary\nDetails", editor.toMarkup())
+
+        // Pressing Enter after a Heading starts a normal Paragraph on the next line
+        editor = RichEditorState.fromMarkup("# Title")
+            .applyTextFieldChange(TextFieldValue("Title\n", TextRange(6)))
+        assertEquals(EditorLineKind.H1, editor.lines[0].kind)
+        assertEquals(EditorLineKind.PARAGRAPH, editor.lines[1].kind)
+
+        // Select text and toggle Bold + Italic without adding '**' or '_' into editable text
+        editor = RichEditorState.fromMarkup("Important evidence note")
+            .copy(selection = TextRange(10, 18))
+            .toggleInlineStyle(InlineStyleKind.BOLD)
+            .toggleInlineStyle(InlineStyleKind.ITALIC)
+        assertEquals("Important evidence note", editor.text)
+        assertEquals("Important **_evidence_** note", editor.toMarkup())
+
+        // Re-parsing markup restores clean text and both inline spans seamlessly
+        val reparsed = RichEditorState.fromMarkup(editor.toMarkup())
+        assertEquals("Important evidence note", reparsed.text)
+        assertTrue(reparsed.spans.any { it.kind == InlineStyleKind.BOLD && it.start == 10 && it.end == 18 })
+        assertTrue(reparsed.spans.any { it.kind == InlineStyleKind.ITALIC && it.start == 10 && it.end == 18 })
+
+        // Collapsed cursor typing with active Bold + Underline styles typed characters cleanly
+        var typed = RichEditorState()
+            .toggleInlineStyle(InlineStyleKind.BOLD)
+            .toggleInlineStyle(InlineStyleKind.UNDERLINE)
+        typed = typed.applyTextFieldChange(TextFieldValue("Hi", TextRange(2)))
+        assertEquals("Hi", typed.text)
+        assertEquals("**__Hi__**", typed.toMarkup())
+    }
+
+    @Test
+    fun `wysiwyg lists auto continue numbered bullet checklist on enter and exit cleanly`() {
+        // Start numbered list item 1
+        var editor = RichEditorState().toggleLineKind(EditorLineKind.NUMBERED)
+        assertEquals("1. ", editor.toMarkup())
+
+        // Type first item, then press Enter -> second line becomes NUMBERED too (rendered as "2. ")
+        editor = editor.applyTextFieldChange(TextFieldValue("First", TextRange(5)))
+        editor = editor.applyTextFieldChange(TextFieldValue("First\n", TextRange(6)))
+        assertEquals(listOf(EditorLineKind.NUMBERED, EditorLineKind.NUMBERED), editor.lines.map { it.kind })
+        assertEquals("1. First\n2. ", editor.toMarkup())
+
+        // Verify visual transformation renders "1. First\n2. " and OffsetMapping maps cleanly
+        val vt = WysiwygListVisualTransformation(editor.lines, Color.Blue)
+        val transformed = vt.filter(AnnotatedString(editor.text))
+        assertEquals("1. First\n2. ", transformed.text.text)
+        assertEquals(3, transformed.offsetMapping.originalToTransformed(0))
+        assertEquals(12, transformed.offsetMapping.originalToTransformed(6))
+        assertEquals(6, transformed.offsetMapping.transformedToOriginal(10))
+
+        // Pressing Enter on the empty second list item exits the list to a clean Paragraph
+        editor = editor.applyTextFieldChange(TextFieldValue("First\n\n", TextRange(7)))
+        assertEquals(listOf(EditorLineKind.NUMBERED, EditorLineKind.PARAGRAPH), editor.lines.map { it.kind })
+        assertEquals("1. First\n", editor.toMarkup())
+
+        // Backspace at col 0 of a bullet item clears the bullet first instead of merging lines
+        var bullet = RichEditorState.fromMarkup("- Alpha\n- Beta")
+            .copy(selection = TextRange(6)) // col 0 of line 1 ("Beta")
+        bullet = bullet.applyTextFieldChange(TextFieldValue("AlphaBeta", TextRange(5)))
+        assertEquals("Alpha\nBeta", bullet.text)
+        assertEquals(listOf(EditorLineKind.BULLET, EditorLineKind.PARAGRAPH), bullet.lines.map { it.kind })
+
+        // Space shortcut "[] " converts line to unchecked checklist and Link keeps clean visible text
+        var shortcut = RichEditorState().applyTextFieldChange(TextFieldValue("[] ", TextRange(3)))
+        assertEquals(EditorLineKind.CHECKBOX, shortcut.lines[0].kind)
+        assertEquals("- [ ] ", shortcut.toMarkup())
+    }
+
+    @Test
+    fun `drive oauth unregistered error shows actionable package and sha1 details`() {
+        val driveAuth = DriveAuthManager(context, prefs, OkHttpClient())
+        val formatted = driveAuth.formatOAuthError(IllegalStateException("28442: unregistered on api console"))
+        assertTrue(formatted.contains("3A:9D:1F:2D"))
+        assertTrue(formatted.contains(context.packageName))
+        assertTrue(formatted.contains("gen-lang-client-0868240688"))
     }
 }

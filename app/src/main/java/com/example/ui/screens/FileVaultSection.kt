@@ -20,6 +20,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -142,7 +143,7 @@ fun FileVaultSection(
         }
     }
 
-    val bgColor = if (isSystemInDarkTheme()) FileVaultDarkBg else FileVaultLightBg
+    val bgColor = MaterialTheme.colorScheme.background
     val filtered = remember(files, searchQuery) {
         if (searchQuery.isBlank()) files
         else files.filter {
@@ -156,18 +157,19 @@ fun FileVaultSection(
         modifier = Modifier
             .fillMaxSize()
             .background(bgColor)
-            .padding(horizontal = 14.dp, vertical = 8.dp)
+            .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
         if (showHeader) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = parentTitle,
-                    style = MaterialTheme.typography.titleMedium,
+                    text = "${filtered.size} ${strings.filesTab}",
+                    style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
@@ -180,18 +182,19 @@ fun FileVaultSection(
                         }) {
                             Icon(
                                 if (multiSelectMode) Icons.Filled.Close else Icons.Filled.Checklist,
-                                contentDescription = "Multi-select"
+                                contentDescription = "Multi-select",
+                                tint = MaterialTheme.colorScheme.primary
                             )
                         }
                     }
                     IconButton(onClick = { showSearch = !showSearch; if (!showSearch) searchQuery = "" }) {
-                        Icon(Icons.Filled.Search, contentDescription = "Search files")
+                        Icon(Icons.Filled.Search, contentDescription = "Search files", tint = MaterialTheme.colorScheme.primary)
                     }
                     IconButton(
                         onClick = { showAddChooser = true },
                         modifier = Modifier.testTag("file_vault_add_btn")
                     ) {
-                        Icon(Icons.Filled.Add, contentDescription = strings.addFile)
+                        Icon(Icons.Filled.Add, contentDescription = strings.addFile, tint = MaterialTheme.colorScheme.primary)
                     }
                 }
             }
@@ -203,21 +206,25 @@ fun FileVaultSection(
                 onValueChange = { searchQuery = it },
                 placeholder = { Text("Search filename or extension...") },
                 singleLine = true,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surface,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surface
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 8.dp)
+                    .padding(bottom = 10.dp)
             )
         }
 
         if (multiSelectMode && selectedIds.isNotEmpty()) {
             val selectedFiles = files.filter { it.id in selectedIds }
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.primaryContainer,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 8.dp)
+                    .padding(bottom = 10.dp)
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -251,8 +258,8 @@ fun FileVaultSection(
             }
         } else {
             LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(bottom = 72.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(top = 4.dp, bottom = 76.dp)
             ) {
                 items(filtered, key = { it.id }) { file ->
                     FileCompactRowCard(
@@ -515,38 +522,63 @@ private fun FileCompactRowCard(
     val (typeIcon, typeColor) = remember(file.extension, file.mimeType) { resolveFileVisual(file.extension, file.mimeType) }
 
     val statusIcon = when (file.storageStatus) {
-        FileStorageStatus.LOCAL.name -> Icons.Filled.PhoneAndroid
-        FileStorageStatus.CLOUD_ONLY.name -> Icons.Filled.Cloud
-        else -> Icons.Filled.CloudDownload
+        FileStorageStatus.LOCAL.name -> Icons.Filled.Smartphone
+        FileStorageStatus.CLOUD_ONLY.name -> Icons.Filled.CloudQueue
+        else -> Icons.Filled.CloudDone
+    }
+    val statusTint = when (file.storageStatus) {
+        FileStorageStatus.LOCAL.name -> Color(0xFF15803D)
+        else -> MaterialTheme.colorScheme.primary
+    }
+    val friendlyType = remember(file.extension, file.mimeType) {
+        val e = file.extension.lowercase()
+        when {
+            e == "pdf" -> "PDF"
+            e in listOf("doc", "docx", "rtf", "odt") -> "Word"
+            e in listOf("xls", "xlsx", "csv", "ods") -> "Excel"
+            e in listOf("jpg", "jpeg", "png", "webp", "gif", "bmp") || file.mimeType.startsWith("image/") -> "Image"
+            e in listOf("mp4", "mkv", "mov", "avi", "webm") || file.mimeType.startsWith("video/") -> "Video"
+            e in listOf("mp3", "wav", "m4a", "aac", "ogg") || file.mimeType.startsWith("audio/") -> "Audio"
+            e.isNotBlank() -> e.uppercase()
+            else -> "FILE"
+        }
     }
 
     Card(
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (multiSelectMode) {
                     Checkbox(checked = isSelected, onCheckedChange = { onToggleSelect() })
                 }
 
-                Icon(
-                    imageVector = typeIcon,
-                    contentDescription = file.extension,
-                    tint = typeColor,
-                    modifier = Modifier.size(28.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(typeColor.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = typeIcon,
+                        contentDescription = file.extension,
+                        tint = typeColor,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
 
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(12.dp))
 
-                // Tapping filename opens directly (no separate Open button!)
+                // Tapping filename opens directly
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -561,7 +593,7 @@ private fun FileCompactRowCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${DateFormatters.formatBytes(file.sizeBytes)} • ${file.extension.uppercase().ifBlank { "FILE" }}",
+                        text = "${DateFormatters.formatBytes(file.sizeBytes)} · $friendlyType",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1
@@ -572,19 +604,30 @@ private fun FileCompactRowCard(
                 Icon(
                     imageVector = statusIcon,
                     contentDescription = file.storageStatus,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp)
+                    tint = statusTint,
+                    modifier = Modifier
+                        .padding(horizontal = 4.dp)
+                        .size(20.dp)
                 )
 
                 // Share Icon (Native Sharesheet)
                 IconButton(onClick = onShare) {
-                    Icon(Icons.Filled.Share, contentDescription = strings.share, modifier = Modifier.size(20.dp))
+                    Icon(
+                        Icons.Filled.Share,
+                        contentDescription = strings.share,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
 
                 // Three-dot Menu
                 Box {
                     IconButton(onClick = { showMenu = true }) {
-                        Icon(Icons.Filled.MoreVert, contentDescription = "File options")
+                        Icon(
+                            Icons.Filled.MoreVert,
+                            contentDescription = "File options",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                     DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
                         DropdownMenuItem(

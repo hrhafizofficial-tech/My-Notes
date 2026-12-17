@@ -6,6 +6,7 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -70,215 +71,277 @@ fun SettingsScreen(
         notifGranted = granted
     }
 
-    LazyColumn(
+    Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .background(MaterialTheme.colorScheme.background)
     ) {
-        item {
-            Text(strings.settingsTitle, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        // Solid Cobalt Blue Header Bar (Page 10)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.primary)
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = strings.settingsTitle,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = Color.White
+            )
         }
 
-        // 1. Appearance & Personalization
-        item { SettingsGroupHeader(strings.groupAppearance) }
-        item {
-            SettingsCard {
-                SettingsRowItem(
-                    icon = Icons.Filled.Palette,
-                    title = strings.themeAppearance,
-                    subtitle = "${if (prefs.language == AppLanguage.BN) prefs.themePreset.labelBn else prefs.themePreset.labelEn} • ${prefs.appearanceMode.name}",
-                    onClick = { showThemeDialog = true },
-                    modifier = Modifier.testTag("settings_theme_btn")
-                )
-                HorizontalDivider()
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Icon(Icons.Filled.Language, null, tint = MaterialTheme.colorScheme.primary)
-                        Column {
-                            Text(strings.languageLabel, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-                            Text("Dates/Times always stay in English", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(
-                            selected = prefs.language == AppLanguage.BN,
-                            onClick = { onUpdateLanguage(AppLanguage.BN) },
-                            label = { Text("বাংলা") }
-                        )
-                        FilterChip(
-                            selected = prefs.language == AppLanguage.EN,
-                            onClick = { onUpdateLanguage(AppLanguage.EN) },
-                            label = { Text("EN") }
-                        )
-                    }
-                }
-                HorizontalDivider()
-                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                    Text(strings.defaultIconStyle, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                    Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CategoryIconStyle.entries.forEach { st ->
-                            FilterChip(
-                                selected = prefs.iconStyle == st,
-                                onClick = { onUpdateIconStyle(st) },
-                                label = { Text(st.name) }
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // 2. Cloud & Storage (Cloud Summary ONLY in Cloud Storage!)
-        item { SettingsGroupHeader(strings.groupCloudStorage) }
-        item {
-            SettingsCard {
-                SettingsRowItem(
-                    icon = Icons.Filled.Cloud,
-                    title = strings.cloudStorage,
-                    subtitle = prefs.googleEmail ?: "Connect Google Drive Account",
-                    onClick = onOpenCloudStorage,
-                    modifier = Modifier.testTag("settings_cloud_storage_btn")
-                )
-                HorizontalDivider()
-                SettingsRowItem(
-                    icon = Icons.Filled.Sync,
-                    title = strings.syncPrefs,
-                    subtitle = "Wi-Fi preferred: ${prefs.wifiPreferred} • Mobile upload: ${prefs.uploadFilesOnMobileData}",
-                    onClick = { showSyncPrefsDialog = true }
-                )
-                HorizontalDivider()
-                SettingsRowItem(
-                    icon = Icons.Filled.Storage,
-                    title = strings.localStorageCache,
-                    subtitle = "Vault: ${DateFormatters.formatBytes(localStorageBytes)} • Cache: ${DateFormatters.formatBytes(cacheBytes)} (Tap to clear cache)",
-                    onClick = onClearCache
-                )
-                HorizontalDivider()
-                SettingsRowItem(
-                    icon = Icons.Filled.Backup,
-                    title = strings.backupRestore,
-                    subtitle = "Interval: ${if (prefs.backupIntervalDays == 0) "Manual Only" else "${prefs.backupIntervalDays} Days"} • AES-256-GCM",
-                    onClick = onOpenBackupRestore,
-                    modifier = Modifier.testTag("settings_backup_btn")
-                )
-                HorizontalDivider()
-                SettingsRowItem(
-                    icon = Icons.Filled.DeleteSweep,
-                    title = strings.recycleBin,
-                    subtitle = "30-day shared recovery",
-                    onClick = onOpenRecycleBin
-                )
-                HorizontalDivider()
-                SettingsRowItem(
-                    icon = Icons.Filled.History,
-                    title = strings.versionHistory,
-                    subtitle = "Track & restore prior versions",
-                    onClick = onOpenVersionHistory
-                )
-                HorizontalDivider()
-                SettingsRowItem(
-                    icon = Icons.Filled.QrCode2,
-                    title = strings.newPhoneTransfer,
-                    subtitle = "Direct Local Wi-Fi + QR Pairing",
-                    onClick = onOpenPhoneTransfer
-                )
-            }
-        }
-
-        // 3. File Preferences
-        item { SettingsGroupHeader(strings.groupFilePrefs) }
-        item {
-            SettingsCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(strings.fileOpeningPrefs, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-                        Text("Always open PDF & Images in External Apps", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Switch(
-                        checked = prefs.openExternalAlwaysForPdfAndImages,
-                        onCheckedChange = onUpdateExternalPdfImage
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp),
+            contentPadding = PaddingValues(top = 14.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // 1. Appearance & Personalization
+            item { SettingsGroupHeader(strings.groupAppearance) }
+            item {
+                SettingsCard {
+                    SettingsRowItem(
+                        icon = Icons.Filled.Palette,
+                        iconTint = Color(0xFF2563EB),
+                        title = strings.themeAppearance,
+                        subtitle = "${if (prefs.language == AppLanguage.BN) prefs.themePreset.labelBn else prefs.themePreset.labelEn} · ${prefs.appearanceMode.name}",
+                        onClick = { showThemeDialog = true },
+                        modifier = Modifier.testTag("settings_theme_btn")
                     )
-                }
-                HorizontalDivider()
-                SettingsRowItem(
-                    icon = Icons.Filled.IosShare,
-                    title = strings.sharingExport,
-                    subtitle = "Notes/Tasks → PDF & Word (.docx) • Batch Files → ZIP",
-                    onClick = { showAboutDialog = true }
-                )
-            }
-        }
-
-        // 4. App Controls
-        item { SettingsGroupHeader(strings.groupAppControls) }
-        item {
-            SettingsCard {
-                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SettingsRowDivider()
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            SettingsIconBadge(Icons.Filled.Language, Color(0xFF4F46E5))
+                            Column {
+                                Text(strings.languageLabel, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                                Text(
+                                    "Dates/Times always in English",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilterChip(
+                                selected = prefs.language == AppLanguage.BN,
+                                onClick = { onUpdateLanguage(AppLanguage.BN) },
+                                label = { Text("বাংলা") }
+                            )
+                            FilterChip(
+                                selected = prefs.language == AppLanguage.EN,
+                                onClick = { onUpdateLanguage(AppLanguage.EN) },
+                                label = { Text("EN") }
+                            )
+                        }
+                    }
+                    SettingsRowDivider()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        SettingsIconBadge(Icons.Filled.GridView, Color(0xFFDB2777))
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(strings.defaultIconStyle, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                CategoryIconStyle.entries.forEach { st ->
+                                    FilterChip(
+                                        selected = prefs.iconStyle == st,
+                                        onClick = { onUpdateIconStyle(st) },
+                                        label = { Text(st.name) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. Cloud & Storage
+            item { SettingsGroupHeader(strings.groupCloudStorage) }
+            item {
+                SettingsCard {
+                    SettingsRowItem(
+                        icon = Icons.Filled.Cloud,
+                        iconTint = Color(0xFF16A34A),
+                        title = strings.cloudStorage,
+                        subtitle = if (prefs.googleEmail != null) {
+                            "${prefs.googleEmail} · ${DateFormatters.formatFriendlyTimestamp(prefs.lastSyncAt)}"
+                        } else "Connect Google Drive Account",
+                        onClick = onOpenCloudStorage,
+                        modifier = Modifier.testTag("settings_cloud_storage_btn")
+                    )
+                    SettingsRowDivider()
+                    SettingsRowItem(
+                        icon = Icons.Filled.Sync,
+                        iconTint = Color(0xFF0D9488),
+                        title = strings.syncPrefs,
+                        subtitle = "Wi-Fi preferred: ${prefs.wifiPreferred} · Mobile upload: ${prefs.uploadFilesOnMobileData}",
+                        onClick = { showSyncPrefsDialog = true }
+                    )
+                    SettingsRowDivider()
+                    SettingsRowItem(
+                        icon = Icons.Filled.Storage,
+                        iconTint = Color(0xFF475569),
+                        title = strings.localStorageCache,
+                        subtitle = "Vault: ${DateFormatters.formatBytes(localStorageBytes)} · Cache: ${DateFormatters.formatBytes(cacheBytes)} (Tap to clear)",
+                        onClick = onClearCache
+                    )
+                    SettingsRowDivider()
+                    SettingsRowItem(
+                        icon = Icons.Filled.Backup,
+                        iconTint = Color(0xFFD97706),
+                        title = strings.backupRestore,
+                        subtitle = "Interval: ${if (prefs.backupIntervalDays == 0) "Manual Only" else "${prefs.backupIntervalDays} Days"} · AES-256-GCM",
+                        onClick = onOpenBackupRestore,
+                        modifier = Modifier.testTag("settings_backup_btn")
+                    )
+                    SettingsRowDivider()
+                    SettingsRowItem(
+                        icon = Icons.Filled.DeleteSweep,
+                        iconTint = Color(0xFFEA580C),
+                        title = strings.recycleBin,
+                        subtitle = "30-day shared recovery",
+                        onClick = onOpenRecycleBin
+                    )
+                    SettingsRowDivider()
+                    SettingsRowItem(
+                        icon = Icons.Filled.History,
+                        iconTint = Color(0xFF7C3AED),
+                        title = strings.versionHistory,
+                        subtitle = "Track & restore prior versions",
+                        onClick = onOpenVersionHistory
+                    )
+                    SettingsRowDivider()
+                    SettingsRowItem(
+                        icon = Icons.Filled.QrCode2,
+                        iconTint = Color(0xFF0284C7),
+                        title = strings.newPhoneTransfer,
+                        subtitle = "Direct Local Wi-Fi + QR Pairing",
+                        onClick = onOpenPhoneTransfer
+                    )
+                }
+            }
+
+            // 3. File Preferences
+            item { SettingsGroupHeader(strings.groupFilePrefs) }
+            item {
+                SettingsCard {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        SettingsIconBadge(Icons.Filled.FolderOpen, Color(0xFFB45309))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(strings.notificationsReminders, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                            Text(strings.fileOpeningPrefs, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
                             Text(
-                                "Permission: ${if (notifGranted) "Granted" else "Denied"} • Exact Alarm: ${if (canExactAlarm) "Enabled" else "Inexact fallback"}",
+                                "Always open PDF & Images in External Apps",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Switch(checked = prefs.notificationsEnabled, onCheckedChange = onUpdateNotificationsEnabled)
+                        Switch(
+                            checked = prefs.openExternalAlwaysForPdfAndImages,
+                            onCheckedChange = onUpdateExternalPdfImage
+                        )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (!notifGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            OutlinedButton(onClick = { notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }) {
-                                Text("Grant Notification")
-                            }
-                        }
-                        if (!canExactAlarm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            OutlinedButton(onClick = {
-                                runCatching {
-                                    context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM))
-                                }
-                            }) {
-                                Text("Exact Alarm Settings")
-                            }
-                        }
-                    }
+                    SettingsRowDivider()
+                    SettingsRowItem(
+                        icon = Icons.Filled.IosShare,
+                        iconTint = Color(0xFF7C3AED),
+                        title = strings.sharingExport,
+                        subtitle = "Notes/Tasks → PDF & Word (.docx) · Batch Files → ZIP",
+                        onClick = { showAboutDialog = true }
+                    )
                 }
-                HorizontalDivider()
-                SettingsRowItem(
-                    icon = Icons.Filled.Lock,
-                    title = strings.securityAppLock,
-                    subtitle = if (prefs.pinEnabled) "PIN Active • Timeout: ${prefs.lockTimeoutSeconds}s (PIN Only)" else "PIN Not Set (Tap to Configure)",
-                    onClick = { showPinDialog = true },
-                    modifier = Modifier.testTag("settings_pin_btn")
-                )
-                HorizontalDivider()
-                SettingsRowItem(
-                    icon = Icons.Filled.BugReport,
-                    title = strings.errorLogsDiagnostics,
-                    subtitle = "30-day sanitized logs & diagnostic report",
-                    onClick = onOpenDiagnostics
-                )
-                HorizontalDivider()
-                SettingsRowItem(
-                    icon = Icons.Filled.Info,
-                    title = strings.aboutApp,
-                    subtitle = "My Notes v1.0 • Free-Tier-First • Zero Paid Billing",
-                    onClick = { showAboutDialog = true }
-                )
+            }
+
+            // 4. App Controls
+            item { SettingsGroupHeader(strings.groupAppControls) }
+            item {
+                SettingsCard {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            SettingsIconBadge(Icons.Filled.Notifications, Color(0xFFCA8A04))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(strings.notificationsReminders, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                                Text(
+                                    "Permission: ${if (notifGranted) "Granted" else "Denied"} · Exact Alarm: ${if (canExactAlarm) "Enabled" else "Inexact"}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(checked = prefs.notificationsEnabled, onCheckedChange = onUpdateNotificationsEnabled)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (!notifGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                OutlinedButton(onClick = { notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }) {
+                                    Text("Grant Notification")
+                                }
+                            }
+                            if (!canExactAlarm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                OutlinedButton(onClick = {
+                                    runCatching {
+                                        context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM))
+                                    }
+                                }) {
+                                    Text("Exact Alarm Settings")
+                                }
+                            }
+                        }
+                    }
+                    SettingsRowDivider()
+                    SettingsRowItem(
+                        icon = Icons.Filled.Lock,
+                        iconTint = Color(0xFFDC2626),
+                        title = strings.securityAppLock,
+                        subtitle = if (prefs.pinEnabled) "PIN Active · Timeout: ${prefs.lockTimeoutSeconds}s" else "PIN Not Set (Tap to Configure)",
+                        onClick = { showPinDialog = true },
+                        modifier = Modifier.testTag("settings_pin_btn")
+                    )
+                    SettingsRowDivider()
+                    SettingsRowItem(
+                        icon = Icons.Filled.BugReport,
+                        iconTint = Color(0xFF334155),
+                        title = strings.errorLogsDiagnostics,
+                        subtitle = "30-day sanitized logs & diagnostic report",
+                        onClick = onOpenDiagnostics
+                    )
+                    SettingsRowDivider()
+                    SettingsRowItem(
+                        icon = Icons.Filled.Info,
+                        iconTint = Color(0xFF1D4ED8),
+                        title = strings.aboutApp,
+                        subtitle = "Version 1.0.0 · Local-first & Google Drive",
+                        onClick = { showAboutDialog = true }
+                    )
+                }
             }
         }
     }
@@ -408,7 +471,10 @@ fun SettingsScreen(
                     Text("• Local-first Android Room database + Direct Google Drive (drive.file) sync.")
                     Text("• Free-tier-first architecture: Zero paid hosting, zero billing accounts, zero automatic upgrades.")
                     Text("• Companion PC Web App Keyboard Shortcuts:")
-                    Text("  Search: Ctrl/Cmd+K • Save: Ctrl/Cmd+S • New Note: Ctrl+Shift+N • New Task: Ctrl+Alt+N • Undo/Redo: Ctrl+Z / Ctrl+Y", style = MaterialTheme.typography.labelSmall)
+                    Text(
+                        "  Search: Ctrl/Cmd+K • Save: Ctrl/Cmd+S • New Note: Ctrl+Shift+N • New Task: Ctrl+Alt+N • Undo/Redo: Ctrl+Z / Ctrl+Y",
+                        style = MaterialTheme.typography.labelSmall
+                    )
                 }
             },
             confirmButton = { TextButton(onClick = { showAboutDialog = false }) { Text("OK") } }
@@ -429,7 +495,7 @@ private fun ThemeEditorDialog(
     var selectedPreset by remember { mutableStateOf(currentPreset) }
     var customHex by remember { mutableLongStateOf(currentCustomHex) }
     var mode by remember { mutableStateOf(currentMode) }
-    val customPalette = listOf(0xFF1565C0, 0xFF0E7C5B, 0xFFD95B16, 0xFF6B3FA0, 0xFF142B4F, 0xFF00796B, 0xFFC2185B, 0xFF2E8B57, 0xFF334155)
+    val customPalette = listOf(0xFF1B52C6, 0xFF0E7C5B, 0xFFD95B16, 0xFF6B3FA0, 0xFF142B4F, 0xFF00796B, 0xFFC2185B, 0xFF2E8B57, 0xFF334155)
 
     val previewColor = Color(if (selectedPreset == ThemePreset.CUSTOM) customHex else selectedPreset.primaryHex)
 
@@ -438,14 +504,13 @@ private fun ThemeEditorDialog(
         title = { Text(strings.themeAppearance) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                // Live Preview Banner
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = previewColor,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "Live Theme Preview • ${if (isBn) selectedPreset.labelBn else selectedPreset.labelEn}",
+                        text = "Live Theme Preview · ${if (isBn) selectedPreset.labelBn else selectedPreset.labelEn}",
                         color = Color.White,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(12.dp)
@@ -513,7 +578,7 @@ private fun SettingsGroupHeader(title: String) {
         style = MaterialTheme.typography.labelLarge,
         color = MaterialTheme.colorScheme.primary,
         fontWeight = FontWeight.Bold,
-        modifier = Modifier.padding(top = 4.dp)
+        modifier = Modifier.padding(top = 6.dp, start = 2.dp)
     )
 }
 
@@ -522,7 +587,7 @@ private fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(content = content)
@@ -530,8 +595,30 @@ private fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
+private fun SettingsRowDivider() {
+    HorizontalDivider(
+        modifier = Modifier.padding(horizontal = 14.dp),
+        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+    )
+}
+
+@Composable
+private fun SettingsIconBadge(icon: ImageVector, tint: Color) {
+    Box(
+        modifier = Modifier
+            .size(38.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(tint.copy(alpha = 0.13f)),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+    }
+}
+
+@Composable
 private fun SettingsRowItem(
     icon: ImageVector,
+    iconTint: Color,
     title: String,
     subtitle: String,
     onClick: () -> Unit,
@@ -545,7 +632,7 @@ private fun SettingsRowItem(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        SettingsIconBadge(icon, iconTint)
         Column(modifier = Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -55,180 +55,193 @@ fun KnowledgeBaseScreen(
         }
     }
 
-    BoxWithConstraints(
+    Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp)
+            .background(MaterialTheme.colorScheme.background)
     ) {
-        val columns = if (maxWidth >= 600.dp) 5 else 3
-
-        Column(modifier = Modifier.fillMaxSize()) {
-            // Header: Title, small Search Icon, small Add (+) Icon
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 12.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = strings.knowledgeBase,
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Row {
-                    IconButton(
-                        onClick = {
-                            showSearch = !showSearch
-                            if (!showSearch) searchQuery = ""
-                        },
-                        modifier = Modifier.testTag("kb_search_btn")
-                    ) {
-                        Icon(Icons.Filled.Search, contentDescription = "Search Categories")
-                    }
-                    IconButton(
-                        onClick = {
-                            editingCategory = null
-                            showCategoryDialog = true
-                        },
-                        modifier = Modifier.testTag("kb_add_category_btn")
-                    ) {
-                        Icon(Icons.Filled.Add, contentDescription = strings.addCategory)
-                    }
+        // Solid Cobalt Blue Top Header Bar (Page 2)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.primary)
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = strings.knowledgeBase,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = Color.White
+            )
+            Row {
+                IconButton(
+                    onClick = {
+                        showSearch = !showSearch
+                        if (!showSearch) searchQuery = ""
+                    },
+                    modifier = Modifier.testTag("kb_search_btn")
+                ) {
+                    Icon(Icons.Filled.Search, contentDescription = "Search Categories", tint = Color.White)
+                }
+                IconButton(
+                    onClick = {
+                        editingCategory = null
+                        showCategoryDialog = true
+                    },
+                    modifier = Modifier.testTag("kb_add_category_btn")
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = strings.addCategory, tint = Color.White)
                 }
             }
+        }
 
-            if (showSearch) {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = { Text(strings.searchHint) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 10.dp)
-                        .testTag("kb_search_input")
-                )
-            }
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp)
+        ) {
+            val columns = if (maxWidth >= 600.dp) 5 else 3
 
-            if (filtered.isEmpty()) {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+            Column(modifier = Modifier.fillMaxSize()) {
+                if (showSearch) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text(strings.searchHint) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = MaterialTheme.colorScheme.surface,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surface
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 12.dp, bottom = 4.dp)
+                            .testTag("kb_search_input")
+                    )
+                }
+
+                if (filtered.isEmpty()) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            Icons.Filled.FolderOpen,
-                            contentDescription = null,
-                            modifier = Modifier.size(56.dp),
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Text(strings.noResults, style = MaterialTheme.typography.titleMedium)
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Button(
-                                onClick = {
-                                    editingCategory = null
-                                    showCategoryDialog = true
-                                },
-                                modifier = Modifier.testTag("kb_empty_add_btn")
-                            ) {
-                                Text(strings.addCategory)
-                            }
-                            if (categories.isEmpty()) {
-                                OutlinedButton(
-                                    onClick = onLoadStarterCategories,
-                                    modifier = Modifier.testTag("kb_starter_categories_btn")
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.FolderOpen,
+                                contentDescription = null,
+                                modifier = Modifier.size(56.dp),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Text(strings.noResults, style = MaterialTheme.typography.titleMedium)
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Button(
+                                    onClick = {
+                                        editingCategory = null
+                                        showCategoryDialog = true
+                                    },
+                                    modifier = Modifier.testTag("kb_empty_add_btn")
                                 ) {
-                                    Text("Add 12 Starter Categories")
+                                    Text(strings.addCategory)
+                                }
+                                if (categories.isEmpty()) {
+                                    OutlinedButton(
+                                        onClick = onLoadStarterCategories,
+                                        modifier = Modifier.testTag("kb_starter_categories_btn")
+                                    ) {
+                                        Text("Add 12 Starter Categories")
+                                    }
                                 }
                             }
                         }
                     }
-                }
-            } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(columns),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = PaddingValues(bottom = 24.dp)
-                ) {
-                    items(filtered, key = { it.id }) { cat ->
-                        val catColor = Color(cat.colorHex)
-                        Box {
-                            Card(
-                                shape = RoundedCornerShape(16.dp),
-                                colors = CardDefaults.cardColors(
-                                    containerColor = catColor.copy(alpha = 0.11f)
-                                ),
-                                border = BorderStroke(1.dp, catColor.copy(alpha = 0.30f)),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .aspectRatio(0.95f)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .combinedClickable(
-                                        onClick = { onOpenCategory(cat.id) },
-                                        onLongClick = { menuTarget = cat }
-                                    )
-                                    .testTag("kb_category_${cat.id}")
-                            ) {
-                                Column(
+                } else {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(columns),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(top = 14.dp, bottom = 24.dp)
+                    ) {
+                        items(filtered, key = { it.id }) { cat ->
+                            val catColor = Color(cat.colorHex)
+                            Box {
+                                Card(
+                                    shape = RoundedCornerShape(18.dp),
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = MaterialTheme.colorScheme.surface
+                                    ),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
                                     modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(10.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.Center
+                                        .fillMaxWidth()
+                                        .aspectRatio(0.95f)
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .combinedClickable(
+                                            onClick = { onOpenCategory(cat.id) },
+                                            onLongClick = { menuTarget = cat }
+                                        )
+                                        .testTag("kb_category_${cat.id}")
                                 ) {
-                                    Box(
+                                    Column(
                                         modifier = Modifier
-                                            .size(44.dp)
-                                            .clip(CircleShape)
-                                            .background(catColor.copy(alpha = 0.18f)),
-                                        contentAlignment = Alignment.Center
+                                            .fillMaxSize()
+                                            .padding(10.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
                                     ) {
-                                        Icon(
-                                            imageVector = CategoryIcons.resolve(cat.iconName, iconStyle),
-                                            contentDescription = cat.name,
-                                            tint = catColor,
-                                            modifier = Modifier.size(24.dp)
+                                        Box(
+                                            modifier = Modifier
+                                                .size(50.dp)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(catColor.copy(alpha = 0.14f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = CategoryIcons.resolve(cat.iconName, iconStyle),
+                                                contentDescription = cat.name,
+                                                tint = catColor,
+                                                modifier = Modifier.size(26.dp)
+                                            )
+                                        }
+                                        Spacer(Modifier.height(10.dp))
+                                        Text(
+                                            text = cat.name,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    Spacer(Modifier.height(8.dp))
-                                    Text(
-                                        text = cat.name,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.SemiBold,
-                                        textAlign = TextAlign.Center,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
+                                }
+
+                                DropdownMenu(
+                                    expanded = menuTarget?.id == cat.id,
+                                    onDismissRequest = { menuTarget = null }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("${strings.rename} / ${strings.editCategory}") },
+                                        leadingIcon = { Icon(Icons.Filled.Edit, null) },
+                                        onClick = {
+                                            menuTarget = null
+                                            editingCategory = cat
+                                            showCategoryDialog = true
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(strings.delete, color = MaterialTheme.colorScheme.error) },
+                                        leadingIcon = { Icon(Icons.Filled.Delete, null, tint = MaterialTheme.colorScheme.error) },
+                                        onClick = {
+                                            menuTarget = null
+                                            deleteConfirmTarget = cat
+                                        }
                                     )
                                 }
-                            }
-
-                            DropdownMenu(
-                                expanded = menuTarget?.id == cat.id,
-                                onDismissRequest = { menuTarget = null }
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("${strings.rename} / ${strings.editCategory}") },
-                                    leadingIcon = { Icon(Icons.Filled.Edit, null) },
-                                    onClick = {
-                                        menuTarget = null
-                                        editingCategory = cat
-                                        showCategoryDialog = true
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(strings.delete, color = MaterialTheme.colorScheme.error) },
-                                    leadingIcon = { Icon(Icons.Filled.Delete, null, tint = MaterialTheme.colorScheme.error) },
-                                    onClick = {
-                                        menuTarget = null
-                                        deleteConfirmTarget = cat
-                                    }
-                                )
                             }
                         }
                     }

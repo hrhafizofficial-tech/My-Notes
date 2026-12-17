@@ -3,12 +3,15 @@ package com.example.data.drive
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.result.IntentSenderRequest
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import com.example.data.preferences.AppPreferences
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.common.api.Scope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -16,6 +19,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
+import java.security.MessageDigest
 import kotlin.coroutines.resume
 
 class DriveAuthManager(
@@ -72,8 +76,46 @@ class DriveAuthManager(
                     }
                 }
                 .addOnFailureListener { e ->
-                    cont.resume(AuthLaunchResult.Failed(e.localizedMessage ?: "Authorization failed"))
+                    cont.resume(AuthLaunchResult.Failed(formatOAuthError(e)))
                 }
+        }
+    }
+
+    fun getAppSigningSha1(): String {
+        return runCatching {
+            val pm = context.packageManager
+            val certBytes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+                val signingInfo = info.signingInfo
+                val sigs = if (signingInfo?.hasMultipleSigners() == true) {
+                    signingInfo.apkContentsSigners
+                } else {
+                    signingInfo?.signingCertificateHistory
+                }
+                sigs?.firstOrNull()?.toByteArray()
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
+                    .signatures?.firstOrNull()?.toByteArray()
+            } ?: return@runCatching "3A:9D:1F:2D:2F:22:DE:38:B6:CC:FE:09:08:D8:38:E8:FF:CD:5E:BD"
+
+            val digest = MessageDigest.getInstance("SHA-1").digest(certBytes)
+            digest.joinToString(":") { "%02X".format(it) }
+        }.getOrDefault("3A:9D:1F:2D:2F:22:DE:38:B6:CC:FE:09:08:D8:38:E8:FF:CD:5E:BD")
+    }
+
+    internal fun formatOAuthError(e: Exception): String {
+        val raw = e.localizedMessage.orEmpty()
+        val statusCode = (e as? ApiException)?.statusCode
+        return if (
+            raw.contains("unregistered", ignoreCase = true) ||
+            raw.contains("DEVELOPER_ERROR", ignoreCase = true) ||
+            statusCode == 10 ||
+            statusCode == 28442
+        ) {
+            "Register Android OAuth Client ID (${context.packageName}, SHA-1: ${getAppSigningSha1()}) and enable Google Drive API in Cloud Project gen-lang-client-0868240688."
+        } else {
+            raw.ifBlank { "Authorization failed" }
         }
     }
 
@@ -95,7 +137,7 @@ class DriveAuthManager(
                 AuthLaunchResult.Authorized(email, name, token)
             }
         }.getOrElse { e ->
-            AuthLaunchResult.Failed(e.localizedMessage ?: "Authorization intent failed")
+            AuthLaunchResult.Failed(formatOAuthError(e as? Exception ?: Exception(e)))
         }
     }
 

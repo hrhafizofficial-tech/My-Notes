@@ -1,6 +1,7 @@
 package com.example.data.backup
 
 import android.content.Context
+import android.net.Uri
 import android.os.Build
 import androidx.room.withTransaction
 import com.example.data.drive.*
@@ -235,6 +236,40 @@ class BackupManager(
                 )
             }.getOrNull()
         }?.sortedByDescending { it.createdAt } ?: emptyList()
+    }
+
+    fun getLocalBackupFile(backupName: String): File? {
+        val safeName = File(backupName).name
+        val f = File(File(context.filesDir, "local_backups"), safeName)
+        return if (f.exists() && f.isFile) f else null
+    }
+
+    suspend fun importBackupFromUri(uri: Uri): Result<BackupPreviewInfo> = withContext(Dispatchers.IO) {
+        try {
+            val raw = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                it.readText()
+            } ?: return@withContext Result.failure(IllegalStateException("Unable to read selected backup file"))
+            val pkg = json.decodeFromString<EncryptedBackupPackage>(raw)
+            val localBackupDir = File(context.filesDir, "local_backups").apply { mkdirs() }
+            val safeName = File(pkg.backupName).name.ifBlank { "Imported_Backup_${pkg.backupId}.enc.json" }
+            val outFile = File(localBackupDir, safeName)
+            outFile.writeText(raw, Charsets.UTF_8)
+            Result.success(
+                BackupPreviewInfo(
+                    backupId = pkg.backupId,
+                    driveFileId = null,
+                    backupName = safeName,
+                    deviceName = pkg.deviceName,
+                    createdAt = pkg.createdAt,
+                    sizeBytes = outFile.length(),
+                    recordCount = pkg.recordCount,
+                    keyVersion = pkg.keyVersion,
+                    encrypted = true
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException("Invalid encrypted backup file: ${e.message}"))
+        }
     }
 
     suspend fun restoreFromBackup(

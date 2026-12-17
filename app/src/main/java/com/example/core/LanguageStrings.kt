@@ -7,18 +7,48 @@ import java.util.Date
 import java.util.Locale
 
 object DateFormatters {
-    // Section 15: Date/Time Display English Only
-    private val dateFmt = SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH)
-    private val dateTimeFmt = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.ENGLISH)
+    private val dateFmt = SimpleDateFormat("MMM dd, yyyy", Locale.ENGLISH)
+    private val shortDateFmt = SimpleDateFormat("MMM dd", Locale.ENGLISH)
+    private val timeOnlyFmt = SimpleDateFormat("hh:mm a", Locale.ENGLISH)
+    private val dateTimeFmt = SimpleDateFormat("MMM dd, yyyy, hh:mm a", Locale.ENGLISH)
 
     fun formatDate(millis: Long?): String {
         if (millis == null || millis <= 0L) return "-"
         return dateFmt.format(Date(millis))
     }
 
+    fun formatShortDate(millis: Long?): String {
+        if (millis == null || millis <= 0L) return "-"
+        return shortDateFmt.format(Date(millis))
+    }
+
     fun formatDateTime(millis: Long?): String {
         if (millis == null || millis <= 0L) return "-"
         return dateTimeFmt.format(Date(millis))
+    }
+
+    fun formatRelativeTime(millis: Long?): String {
+        if (millis == null || millis <= 0L) return "-"
+        val diff = System.currentTimeMillis() - millis
+        return when {
+            diff < 60_000L -> "Just now"
+            diff < 3_600_000L -> "${(diff / 60_000L).coerceAtLeast(1)} min ago"
+            diff < 86_400_000L -> "${(diff / 3_600_000L).coerceAtLeast(1)} hr ago"
+            else -> dateFmt.format(Date(millis))
+        }
+    }
+
+    fun formatFriendlyTimestamp(millis: Long?): String {
+        if (millis == null || millis <= 0L) return "-"
+        val nowCal = java.util.Calendar.getInstance()
+        val targetCal = java.util.Calendar.getInstance().apply { timeInMillis = millis }
+        val sameYear = nowCal.get(java.util.Calendar.YEAR) == targetCal.get(java.util.Calendar.YEAR)
+        val dayDiff = nowCal.get(java.util.Calendar.DAY_OF_YEAR) - targetCal.get(java.util.Calendar.DAY_OF_YEAR)
+        return when {
+            sameYear && dayDiff == 0 -> "Today, ${timeOnlyFmt.format(Date(millis))}"
+            sameYear && dayDiff == 1 -> "Yesterday, ${timeOnlyFmt.format(Date(millis))}"
+            else -> dateFmt.format(Date(millis))
+        }
     }
 
     fun formatBytes(bytes: Long): String {
@@ -115,16 +145,16 @@ data class AppStrings(
                 navKnowledge = "নলেজ",
                 navTasks = "টাস্ক",
                 navSettings = "সেটিংস",
-                searchHint = "নোট, টাস্ক, ক্যাটাগরি বা ফাইল খুঁজুন...",
+                searchHint = "নোট, টাস্ক, ফাইল খুঁজুন",
                 knowledgeBase = "নলেজ ভান্ডার",
                 taskManagement = "টাস্ক ম্যানেজমেন্ট",
-                taskOverview = "টাস্ক সারসংক্ষেপ",
+                taskOverview = "টাস্ক ওভারভিউ",
                 total = "মোট",
                 notStarted = "শুরু হয়নি",
                 inProgress = "চলমান",
-                pending = "অপেক্ষমাণ",
+                pending = "পেন্ডিং",
                 completed = "সম্পন্ন",
-                overdue = "সময়োত্তীর্ণ",
+                overdue = "ওভারডিউ",
                 upcomingDeadlines = "আসন্ন ডেডলাইন",
                 recentActivity = "সাম্প্রতিক কার্যক্রম",
                 all = "সব",
@@ -145,26 +175,26 @@ data class AppStrings(
                 settingsTitle = "সেটিংস",
                 groupAppearance = "অ্যাপিয়ারেন্স ও পার্সোনালাইজেশন",
                 groupCloudStorage = "ক্লাউড ও স্টোরেজ",
-                groupFilePrefs = "ফাইল পছন্দসমূহ",
+                groupFilePrefs = "ফাইল প্রেফারেন্স",
                 groupAppControls = "অ্যাপ কন্ট্রোল",
-                cloudStorage = "ক্লাউড স্টোরেজ ও ড্রাইভ",
-                syncPrefs = "সিংক পছন্দসমূহ",
+                cloudStorage = "ক্লাউড স্টোরেজ",
+                syncPrefs = "সিঙ্ক প্রেফারেন্স",
                 localStorageCache = "লোকাল স্টোরেজ ও ক্যাশ",
                 themeAppearance = "থিম ও অ্যাপিয়ারেন্স",
-                defaultIconStyle = "ডিফল্ট ক্যাটাগরি আইকন",
+                defaultIconStyle = "ডিফল্ট ক্যাটাগরি আইকন স্টাইল",
                 languageLabel = "ভাষা (Language)",
-                fileOpeningPrefs = "ফাইল খোলার নিয়ম",
+                fileOpeningPrefs = "ফাইল ওপেনিং প্রেফারেন্স",
                 sharingExport = "শেয়ারিং ও এক্সপোর্ট",
                 notificationsReminders = "নোটিফিকেশন ও রিমাইন্ডার",
-                securityAppLock = "সিকিউরিটি ও পিন লক",
-                aboutApp = "অ্যাপ তথ্য",
+                securityAppLock = "সিকিউরিটি ও অ্যাপ লক",
+                aboutApp = "অ্যাবাউট ও অ্যাপ তথ্য",
                 backupRestore = "এনক্রিপ্টেড ব্যাকআপ ও রিস্টোর",
                 recycleBin = "রিসাইকেল বিন (৩০ দিন)",
                 versionHistory = "ভার্সন হিস্ট্রি",
                 errorLogsDiagnostics = "এরর লগ ও ডায়াগনস্টিকস",
                 newPhoneTransfer = "নতুন ফোনে ট্রান্সফার",
                 cancel = "বাতিল",
-                confirm = "নিশ্চিত করুন",
+                confirm = "সংরক্ষণ",
                 delete = "মুছে ফেলুন",
                 restore = "পুনরুদ্ধার",
                 rename = "নাম পরিবর্তন",
@@ -174,7 +204,7 @@ data class AppStrings(
                 chooseFromDevice = "ডিভাইস থেকে ফাইল বেছে নিন",
                 takePhotoCamera = "ক্যামেরা দিয়ে ছবি তুলুন",
                 cameraPermissionRequired = "ছবি তুলতে ক্যামেরার অনুমতি প্রয়োজন",
-                draftSavedLocal = "খসড়া লোকালে সেভ হয়েছে"
+                draftSavedLocal = "লোকাল সেভ সম্পন্ন"
             )
 
             AppLanguage.EN -> AppStrings(
@@ -183,7 +213,7 @@ data class AppStrings(
                 navKnowledge = "Knowledge",
                 navTasks = "Tasks",
                 navSettings = "Settings",
-                searchHint = "Search categories, notes, tasks, files...",
+                searchHint = "Search notes, tasks, files",
                 knowledgeBase = "Knowledge Base",
                 taskManagement = "Task Management",
                 taskOverview = "Task Overview",
@@ -232,7 +262,7 @@ data class AppStrings(
                 errorLogsDiagnostics = "Error Log & Diagnostics",
                 newPhoneTransfer = "New Phone Transfer",
                 cancel = "Cancel",
-                confirm = "Confirm",
+                confirm = "Save",
                 delete = "Delete",
                 restore = "Restore",
                 rename = "Rename",
@@ -242,7 +272,7 @@ data class AppStrings(
                 chooseFromDevice = "Choose Files from Device",
                 takePhotoCamera = "Take Photo (Camera)",
                 cameraPermissionRequired = "Camera permission is required to take photos",
-                draftSavedLocal = "Draft saved locally"
+                draftSavedLocal = "Local save complete"
             )
         }
     }

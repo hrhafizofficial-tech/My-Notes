@@ -75,6 +75,8 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
     val syncStatus: StateFlow<SyncStatus> = container.syncEngine.status
     val isLocked: StateFlow<Boolean> = container.pinLockManager.isLocked
 
+    fun getAppSigningSha1(): String = container.driveAuthManager.getAppSigningSha1()
+
     private val _toastMessage = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val toastMessage: SharedFlow<String> = _toastMessage.asSharedFlow()
 
@@ -665,6 +667,29 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
                 emitMessage("Restored $count records safely")
             }.onFailure {
                 emitMessage(it.message ?: "Restore rejected")
+            }
+        }
+    }
+
+    fun shareBackupFile(preview: BackupPreviewInfo) {
+        viewModelScope.launch {
+            val f = container.backupManager.getLocalBackupFile(preview.backupName)
+            if (f == null) {
+                emitMessage("Local backup file not cached on device yet")
+                return@launch
+            }
+            container.fileVaultManager.shareExportedFile(f, "application/json")
+        }
+    }
+
+    fun importBackupFromUri(uri: Uri) {
+        viewModelScope.launch {
+            val res = container.backupManager.importBackupFromUri(uri)
+            res.onSuccess {
+                refreshRemoteBackups()
+                emitMessage("Encrypted backup imported. Tap Restore to decrypt.")
+            }.onFailure {
+                emitMessage(it.message ?: "Import failed")
             }
         }
     }

@@ -19,7 +19,7 @@ import java.util.UUID
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "investigation_pro_prefs")
 
 enum class ThemePreset(val labelEn: String, val labelBn: String, val primaryHex: Long) {
-    OCEAN_BLUE("Ocean Blue", "ওশান ব্লু", 0xFF1565C0),
+    OCEAN_BLUE("Ocean Blue", "ওশান ব্লু", 0xFF1B52C6),
     EMERALD_GREEN("Emerald Green", "এমেরাল্ড গ্রিন", 0xFF0E7C5B),
     SUNSET_ORANGE("Sunset Orange", "সানসেট অরেঞ্জ", 0xFFD95B16),
     ROYAL_PURPLE("Royal Purple", "রয়্যাল পার্পল", 0xFF6B3FA0),
@@ -27,7 +27,7 @@ enum class ThemePreset(val labelEn: String, val labelBn: String, val primaryHex:
     TEAL("Teal", "টিল", 0xFF00796B),
     ROSE_PINK("Rose Pink", "রোজ পিংক", 0xFFC2185B),
     MINT_GREEN("Mint Green", "মিন্ট গ্রিন", 0xFF2E8B57),
-    CUSTOM("Custom", "কাস্টম", 0xFF1565C0)
+    CUSTOM("Custom", "কাস্টম", 0xFF1B52C6)
 }
 
 enum class AppearanceMode { SYSTEM, LIGHT, DARK }
@@ -37,7 +37,7 @@ enum class TaskViewMode { CARD, LIST }
 
 data class UserPreferencesState(
     val themePreset: ThemePreset = ThemePreset.OCEAN_BLUE,
-    val customColorHex: Long = 0xFF1565C0,
+    val customColorHex: Long = 0xFF1B52C6,
     val appearanceMode: AppearanceMode = AppearanceMode.SYSTEM,
     val iconStyle: CategoryIconStyle = CategoryIconStyle.FILLED,
     val language: AppLanguage = AppLanguage.BN,

@@ -7,15 +7,18 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
@@ -23,19 +26,30 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.ContextCompat
 import com.example.core.AppStrings
 import com.example.core.DateFormatters
 import com.example.data.local.entity.*
+import com.example.data.preferences.CategoryIconStyle
 import com.example.data.preferences.TaskViewMode
+import com.example.ui.components.CategoryIcons
 import com.example.ui.theme.*
 import java.io.File
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 private enum class TaskFilter { ALL, NOT_STARTED, IN_PROGRESS, PENDING, COMPLETED, OVERDUE }
 
@@ -61,6 +75,8 @@ fun TaskListScreen(
 ) {
     var activeFilter by remember { mutableStateOf(TaskFilter.ALL) }
     var showCreateDialog by remember { mutableStateOf(false) }
+    var showSearch by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
 
     val now = remember { System.currentTimeMillis() }
     val categoryMap = remember(categories) { categories.associateBy { it.id } }
@@ -74,8 +90,8 @@ fun TaskListScreen(
     val pendingCount = tasks.count { it.status == TaskStatus.PENDING.name }
     val overdueCount = tasks.count { isOverdue(it) }
 
-    val filteredTasks = remember(tasks, activeFilter) {
-        when (activeFilter) {
+    val filteredTasks = remember(tasks, activeFilter, searchQuery) {
+        val byStatus = when (activeFilter) {
             TaskFilter.ALL -> tasks
             TaskFilter.NOT_STARTED -> tasks.filter { it.status == TaskStatus.NOT_STARTED.name }
             TaskFilter.IN_PROGRESS -> tasks.filter { it.status == TaskStatus.IN_PROGRESS.name }
@@ -83,37 +99,36 @@ fun TaskListScreen(
             TaskFilter.COMPLETED -> tasks.filter { it.status == TaskStatus.COMPLETED.name }
             TaskFilter.OVERDUE -> tasks.filter { isOverdue(it) }
         }
+        val q = searchQuery.trim()
+        if (q.isBlank()) byStatus
+        else byStatus.filter {
+            it.title.contains(q, ignoreCase = true) ||
+                it.description.contains(q, ignoreCase = true)
+        }
     }
 
-    Scaffold(
-        floatingActionButton = {
-            FloatingActionButton(
-                onClick = { showCreateDialog = true },
-                modifier = Modifier.testTag("tasks_add_fab")
-            ) {
-                Icon(Icons.Filled.Add, contentDescription = strings.newTask)
-            }
-        }
-    ) { innerPadding ->
-        Column(
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        // Solid Cobalt Blue Top Header Bar (Pages 6 & 7)
+        Row(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .padding(horizontal = 16.dp)
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.primary)
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            // Header
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 12.dp, bottom = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = strings.taskManagement,
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold
-                )
+            Text(
+                text = strings.navTasks,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = Color.White
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(
                     onClick = {
                         val next = if (viewMode == TaskViewMode.CARD) TaskViewMode.LIST else TaskViewMode.CARD
@@ -122,29 +137,76 @@ fun TaskListScreen(
                     modifier = Modifier.testTag("tasks_view_toggle_btn")
                 ) {
                     Icon(
-                        imageVector = if (viewMode == TaskViewMode.CARD) Icons.Filled.ViewList else Icons.Filled.ViewModule,
-                        contentDescription = "Switch View Mode"
+                        imageVector = if (viewMode == TaskViewMode.CARD) Icons.Filled.Menu else Icons.Filled.GridView,
+                        contentDescription = "Switch View Mode",
+                        tint = Color.White
                     )
+                }
+                IconButton(
+                    onClick = {
+                        showSearch = !showSearch
+                        if (!showSearch) searchQuery = ""
+                    }
+                ) {
+                    Icon(Icons.Filled.Search, contentDescription = "Search tasks", tint = Color.White)
+                }
+                IconButton(
+                    onClick = { showCreateDialog = true },
+                    modifier = Modifier.testTag("tasks_add_fab")
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = strings.newTask, tint = Color.White)
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp)
+        ) {
+            if (showSearch) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text(strings.searchHint) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surface,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surface
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp)
+                )
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            // Unified 5-Column White Overview Card (Pages 6 & 7)
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp, horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TaskOverviewMetric(strings.total, totalCount, MaterialTheme.colorScheme.onSurface, Modifier.weight(1f))
+                    TaskOverviewMetric(strings.inProgress, inProgressCount, StatusInProgress, Modifier.weight(1f))
+                    TaskOverviewMetric(strings.pending, pendingCount, StatusPending, Modifier.weight(1f))
+                    TaskOverviewMetric(strings.completed, completedCount, StatusCompleted, Modifier.weight(1f))
+                    TaskOverviewMetric(strings.overdue, overdueCount, StatusOverdue, Modifier.weight(1f))
                 }
             }
 
-            // Overview Strip (No Progress Bar / Percentage!)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                TaskMiniOverviewChip(strings.total, totalCount, MaterialTheme.colorScheme.primary)
-                TaskMiniOverviewChip(strings.inProgress, inProgressCount, StatusInProgress)
-                TaskMiniOverviewChip(strings.completed, completedCount, StatusCompleted)
-                TaskMiniOverviewChip(strings.pending, pendingCount, StatusPending)
-                TaskMiniOverviewChip(strings.overdue, overdueCount, StatusOverdue)
-            }
+            Spacer(Modifier.height(12.dp))
 
-            Spacer(Modifier.height(8.dp))
-
-            // Filters
+            // Rounded Pill Filters (Pages 6 & 7)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -160,15 +222,32 @@ fun TaskListScreen(
                         TaskFilter.COMPLETED -> strings.completed
                         TaskFilter.OVERDUE -> strings.overdue
                     }
-                    FilterChip(
-                        selected = activeFilter == f,
-                        onClick = { activeFilter = f },
-                        label = { Text(label) }
-                    )
+                    val selected = activeFilter == f
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                        border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 40.dp)
+                            .clip(RoundedCornerShape(50))
+                            .clickable { activeFilter = f }
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(12.dp))
 
             if (filteredTasks.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -177,18 +256,42 @@ fun TaskListScreen(
                         Text(strings.noResults, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-            } else {
+            } else if (viewMode == TaskViewMode.CARD) {
                 LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(if (viewMode == TaskViewMode.CARD) 10.dp else 6.dp),
-                    contentPadding = PaddingValues(bottom = 84.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(bottom = 24.dp)
                 ) {
                     items(filteredTasks, key = { it.id }) { task ->
-                        val catName = task.categoryId?.let { categoryMap[it]?.name }
+                        val cat = task.categoryId?.let { categoryMap[it] }
                         val overdue = isOverdue(task)
-                        if (viewMode == TaskViewMode.CARD) {
-                            TaskCardRow(strings, task, catName, overdue) { onOpenTask(task.id) }
-                        } else {
-                            TaskCompactListRow(strings, task, catName, overdue) { onOpenTask(task.id) }
+                        TaskCardRow(strings, task, cat, overdue) { onOpenTask(task.id) }
+                    }
+                }
+            } else {
+                // Compact List View inside a single unified white divider card (Page 7)
+                LazyColumn(
+                    contentPadding = PaddingValues(bottom = 24.dp)
+                ) {
+                    item {
+                        Card(
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column {
+                                filteredTasks.forEachIndexed { idx, task ->
+                                    val cat = task.categoryId?.let { categoryMap[it] }
+                                    val overdue = isOverdue(task)
+                                    TaskCompactListRow(strings, task, cat?.name, overdue) { onOpenTask(task.id) }
+                                    if (idx < filteredTasks.lastIndex) {
+                                        HorizontalDivider(
+                                            modifier = Modifier.padding(horizontal = 14.dp),
+                                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -211,20 +314,30 @@ fun TaskListScreen(
 }
 
 @Composable
-private fun TaskMiniOverviewChip(label: String, count: Int, color: Color) {
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = color.copy(alpha = 0.12f),
-        border = BorderStroke(1.dp, color.copy(alpha = 0.3f))
+private fun TaskOverviewMetric(
+    label: String,
+    count: Int,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(count.toString(), fontWeight = FontWeight.Bold, color = color)
-            Text(label, style = MaterialTheme.typography.labelMedium)
-        }
+        Text(
+            text = count.toString(),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = color
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -232,21 +345,28 @@ private fun TaskMiniOverviewChip(label: String, count: Int, color: Color) {
 private fun TaskCardRow(
     strings: AppStrings,
     task: TaskEntity,
-    categoryName: String?,
+    category: CategoryEntity?,
     overdue: Boolean,
     onClick: () -> Unit
 ) {
-    val statusColor = statusColorFor(task.status, overdue)
+    val baseStatusColor = statusColorFor(task.status, false)
+    val badgeBg = statusContainerColorFor(task.status, false)
+    val badgeFg = statusContentColorFor(task.status, false)
+
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.32f)),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (overdue) StatusOverdue.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+        ),
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
             .clickable { onClick() }
             .testTag("task_card_${task.id}")
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -255,47 +375,90 @@ private fun TaskCardRow(
                 Text(
                     text = task.title,
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Bold,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
                 Spacer(Modifier.width(8.dp))
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = statusColor.copy(alpha = 0.14f)
-                ) {
-                    Text(
-                        text = if (overdue) strings.overdue else strings.taskStatusLabel(task.status),
-                        color = statusColor,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = badgeBg
+                    ) {
+                        Text(
+                            text = strings.taskStatusLabel(task.status),
+                            color = badgeFg,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                    if (overdue) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = Color(0xFFFEE2E2)
+                        ) {
+                            Text(
+                                text = strings.overdue,
+                                color = StatusOverdue,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
                 }
             }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Start: ${DateFormatters.formatDate(task.startDate)}", style = MaterialTheme.typography.labelSmall)
+                Text(
+                    text = "Start: ${DateFormatters.formatDate(task.startDate)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 if (task.deadline != null) {
                     Text(
-                        text = "Due: ${DateFormatters.formatDate(task.deadline)}",
+                        text = "Deadline: ${DateFormatters.formatDate(task.deadline)}",
                         style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (overdue) FontWeight.Bold else FontWeight.Normal,
                         color = if (overdue) StatusOverdue else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                if (!categoryName.isNullOrBlank()) {
-                    Text("• $categoryName", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                }
             }
-            Text(
-                text = "Updated: ${DateFormatters.formatDateTime(task.updatedAt)}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (category != null) {
+                    val catColor = Color(category.colorHex)
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = catColor.copy(alpha = 0.14f)
+                    ) {
+                        Text(
+                            text = category.name,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = catColor,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                } else {
+                    Spacer(Modifier.width(1.dp))
+                }
+                Text(
+                    text = "Updated: ${DateFormatters.formatFriendlyTimestamp(task.updatedAt)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }
@@ -308,41 +471,80 @@ private fun TaskCompactListRow(
     overdue: Boolean,
     onClick: () -> Unit
 ) {
-    val statusColor = statusColorFor(task.status, overdue)
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
+    val iconColor = statusColorFor(task.status, overdue)
+    val badgeBg = statusContainerColorFor(task.status, overdue)
+    val badgeFg = statusContentColorFor(task.status, overdue)
+    val statusIcon = when {
+        overdue -> Icons.Filled.WarningAmber
+        task.status == TaskStatus.COMPLETED.name -> Icons.Filled.Check
+        task.status == TaskStatus.IN_PROGRESS.name -> Icons.Filled.Schedule
+        task.status == TaskStatus.PENDING.name -> Icons.Filled.Pause
+        else -> Icons.Filled.RadioButtonUnchecked
+    }
+
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onClick() }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(iconColor.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(task.title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    text = "${DateFormatters.formatDate(task.startDate)}${if (task.deadline != null) " → ${DateFormatters.formatDate(task.deadline)}" else ""}${if (categoryName != null) " • $categoryName" else ""}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+            Icon(statusIcon, contentDescription = null, tint = iconColor, modifier = Modifier.size(18.dp))
+        }
+
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = task.title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            val dateRange = buildString {
+                append(DateFormatters.formatShortDate(task.startDate))
+                if (task.deadline != null) {
+                    append(" → ")
+                    append(DateFormatters.formatShortDate(task.deadline))
+                }
+                if (!categoryName.isNullOrBlank()) {
+                    append(" · ")
+                    append(categoryName)
+                }
             }
-            Spacer(Modifier.width(8.dp))
+            Text(
+                text = dateRange,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (overdue) StatusOverdue else MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = if (overdue) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Surface(
+            shape = RoundedCornerShape(50),
+            color = badgeBg
+        ) {
             Text(
                 text = if (overdue) strings.overdue else strings.taskStatusLabel(task.status),
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold,
-                color = statusColor
+                color = badgeFg,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
             )
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TaskCreateEditDialog(
     strings: AppStrings,
@@ -361,6 +563,7 @@ fun TaskCreateEditDialog(
     ) -> Unit
 ) {
     val context = LocalContext.current
+    val isBn = strings.navHome == "হোম"
     var title by remember { mutableStateOf(existing?.title ?: "") }
     var description by remember { mutableStateOf(existing?.description ?: "") }
     var startDate by remember { mutableLongStateOf(existing?.startDate ?: System.currentTimeMillis()) }
@@ -369,6 +572,10 @@ fun TaskCreateEditDialog(
     var reminderEnabled by remember { mutableStateOf(existing?.reminderEnabled ?: false) }
     var reminderAt by remember { mutableStateOf(existing?.reminderAt) }
     var categoryDropdownExpanded by remember { mutableStateOf(false) }
+    var titleFocused by remember { mutableStateOf(false) }
+    var descFocused by remember { mutableStateOf(false) }
+
+    val timeOnlyFmt = remember { SimpleDateFormat("hh:mm a", Locale.ENGLISH) }
 
     fun pickDate(initial: Long, onPicked: (Long) -> Unit) {
         val cal = Calendar.getInstance().apply { timeInMillis = initial }
@@ -384,81 +591,372 @@ fun TaskCreateEditDialog(
         ).show()
     }
 
-    fun pickDateTime(initial: Long, onPicked: (Long) -> Unit) {
+    fun pickTime(initial: Long, onPicked: (Long) -> Unit) {
         val cal = Calendar.getInstance().apply { timeInMillis = initial }
-        DatePickerDialog(
+        TimePickerDialog(
             context,
-            { _, y, m, d ->
-                cal.set(y, m, d)
-                TimePickerDialog(
-                    context,
-                    { _, hour, minute ->
-                        cal.set(Calendar.HOUR_OF_DAY, hour)
-                        cal.set(Calendar.MINUTE, minute)
-                        cal.set(Calendar.SECOND, 0)
-                        onPicked(cal.timeInMillis)
-                    },
-                    cal.get(Calendar.HOUR_OF_DAY),
-                    cal.get(Calendar.MINUTE),
-                    false
-                ).show()
+            { _, hour, minute ->
+                cal.set(Calendar.HOUR_OF_DAY, hour)
+                cal.set(Calendar.MINUTE, minute)
+                cal.set(Calendar.SECOND, 0)
+                onPicked(cal.timeInMillis)
             },
-            cal.get(Calendar.YEAR),
-            cal.get(Calendar.MONTH),
-            cal.get(Calendar.DAY_OF_MONTH)
+            cal.get(Calendar.HOUR_OF_DAY),
+            cal.get(Calendar.MINUTE),
+            false
         ).show()
     }
 
-    AlertDialog(
+    // Page 8 Full-Screen Modal Dialog
+    Dialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (existing == null) strings.newTask else strings.editTask) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = { Text("Task Title *") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("task_title_input")
-                )
-                OutlinedTextField(
-                    value = description,
-                    onValueChange = { description = it },
-                    label = { Text("Description (Optional)") },
-                    maxLines = 3,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { pickDate(startDate) { startDate = it } }, modifier = Modifier.weight(1f)) {
-                        Text("Start: ${DateFormatters.formatDate(startDate)}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            topBar = {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        titleContentColor = Color.White,
+                        navigationIconContentColor = Color.White
+                    ),
+                    title = {
+                        Text(
+                            text = if (existing == null) strings.newTask else strings.editTask,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.cancel)
+                        }
+                    },
+                    actions = {
+                        Button(
+                            onClick = {
+                                onSave(
+                                    title,
+                                    description,
+                                    startDate,
+                                    deadline,
+                                    selectedCategoryId,
+                                    existing?.status ?: TaskStatus.NOT_STARTED.name,
+                                    reminderEnabled,
+                                    if (reminderEnabled) reminderAt else null
+                                )
+                            },
+                            enabled = title.isNotBlank(),
+                            shape = RoundedCornerShape(50),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color.White,
+                                contentColor = MaterialTheme.colorScheme.primary,
+                                disabledContainerColor = Color.White.copy(alpha = 0.55f),
+                                disabledContentColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+                            ),
+                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .padding(end = 8.dp)
+                                .defaultMinSize(minHeight = 40.dp)
+                                .testTag("task_save_btn")
+                        ) {
+                            Text(strings.confirm, fontWeight = FontWeight.Bold)
+                        }
                     }
-                    OutlinedButton(
-                        onClick = { pickDate(deadline ?: startDate) { deadline = it } },
-                        modifier = Modifier.weight(1f)
+                )
+            }
+        ) { innerPadding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp)
+                    .imePadding(),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                // 1. Task Title Card *
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(
+                        width = if (titleFocused) 1.5.dp else 1.dp,
+                        color = if (titleFocused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            if (deadline != null) "Due: ${DateFormatters.formatDate(deadline)}" else "Deadline (Opt)",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            text = if (isBn) "টাস্কের শিরোনাম *" else "Task Title *",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            if (title.isEmpty()) {
+                                Text(
+                                    text = if (isBn) "শিরোনাম লিখুন..." else "Enter task title...",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                )
+                            }
+                            BasicTextField(
+                                value = title,
+                                onValueChange = { title = it },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                ),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .onFocusChanged { titleFocused = it.isFocused }
+                                    .testTag("task_title_input")
+                            )
+                        }
+                    }
+                }
+
+                // 2. Start Date Card *
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable { pickDate(startDate) { startDate = it } }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = if (isBn) "শুরুর তারিখ *" else "Start Date *",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = DateFormatters.formatDate(startDate),
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                        Icon(
+                            Icons.Filled.CalendarToday,
+                            contentDescription = "Pick start date",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
 
-                // Knowledge Base Category Picker (from Room)
-                Box {
-                    val catName = categories.firstOrNull { it.id == selectedCategoryId }?.name ?: "No Category (Optional)"
-                    OutlinedButton(
-                        onClick = { categoryDropdownExpanded = true },
-                        modifier = Modifier.fillMaxWidth()
+                // 3. Description Card (Optional)
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(
+                        width = if (descFocused) 1.5.dp else 1.dp,
+                        color = if (descFocused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("Category: $catName")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = if (isBn) "বিস্তারিত বিবরণ" else "Description",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = if (isBn) "ঐচ্ছিক" else "Optional",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                            )
+                        }
+                        Box(modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 68.dp)) {
+                            if (description.isEmpty()) {
+                                Text(
+                                    text = if (isBn) "বিস্তারিত লিখুন..." else "Add task notes or details...",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                )
+                            }
+                            BasicTextField(
+                                value = description,
+                                onValueChange = { description = it },
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                    color = MaterialTheme.colorScheme.onSurface
+                                ),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 68.dp)
+                                    .onFocusChanged { descFocused = it.isFocused }
+                            )
+                        }
                     }
+                }
+
+                // 4. Deadline Card (Optional)
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable { pickDate(deadline ?: startDate) { deadline = it } }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = if (isBn) "ডেডলাইন" else "Deadline",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = if (isBn) "ঐচ্ছিক" else "Optional",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                    modifier = Modifier.padding(end = 12.dp)
+                                )
+                            }
+                            Text(
+                                text = if (deadline != null) DateFormatters.formatDate(deadline)
+                                else (if (isBn) "তারিখ নির্বাচন করুন" else "Select deadline"),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = if (deadline != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (deadline != null) {
+                                IconButton(onClick = { deadline = null }) {
+                                    Icon(Icons.Filled.Close, contentDescription = "Clear deadline", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            Icon(
+                                Icons.Filled.CalendarToday,
+                                contentDescription = "Pick deadline",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                // 5. Knowledge Base Category Picker Card (Optional)
+                val selectedCat = categories.firstOrNull { it.id == selectedCategoryId }
+                Box {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { categoryDropdownExpanded = true }
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = if (isBn) "নলেজ ভান্ডার ক্যাটাগরি" else "Knowledge Base Category",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = if (isBn) "ঐচ্ছিক" else "Optional",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    if (selectedCat != null) {
+                                        val catColor = Color(selectedCat.colorHex)
+                                        Box(
+                                            modifier = Modifier
+                                                .size(30.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(catColor.copy(alpha = 0.14f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = CategoryIcons.resolve(selectedCat.iconName, CategoryIconStyle.FILLED),
+                                                contentDescription = null,
+                                                tint = catColor,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = selectedCat.name,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    } else {
+                                        Text(
+                                            text = if (isBn) "ক্যাটাগরি নির্বাচন করুন" else "No Category Selected",
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Icon(
+                                    Icons.Filled.KeyboardArrowDown,
+                                    contentDescription = "Choose category",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
                     DropdownMenu(
                         expanded = categoryDropdownExpanded,
                         onDismissRequest = { categoryDropdownExpanded = false }
                     ) {
                         DropdownMenuItem(
-                            text = { Text("None") },
+                            text = { Text(if (isBn) "কোনোটি না" else "None") },
                             onClick = { selectedCategoryId = null; categoryDropdownExpanded = false }
                         )
                         categories.forEach { c ->
@@ -470,52 +968,125 @@ fun TaskCreateEditDialog(
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                // 6. Reminder Card with Side-by-Side Date & Time Cards (Page 8)
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Reminder")
-                    Switch(
-                        checked = reminderEnabled,
-                        onCheckedChange = { enabled ->
-                            reminderEnabled = enabled
-                            if (enabled && reminderAt == null) {
-                                reminderAt = System.currentTimeMillis() + 3_600_000L
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    Icons.Filled.NotificationsNone,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = if (isBn) "রিমাইন্ডার" else "Reminder",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Switch(
+                                checked = reminderEnabled,
+                                onCheckedChange = { enabled ->
+                                    reminderEnabled = enabled
+                                    if (enabled && reminderAt == null) {
+                                        reminderAt = System.currentTimeMillis() + 3_600_000L
+                                    }
+                                }
+                            )
+                        }
+
+                        if (reminderEnabled) {
+                            val currentRem = reminderAt ?: (System.currentTimeMillis() + 3_600_000L)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.background,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { pickDate(currentRem) { reminderAt = it } }
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = if (isBn) "তারিখ" else "Date",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = DateFormatters.formatDate(currentRem),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
+                                }
+
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.background,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { pickTime(currentRem) { reminderAt = it } }
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = if (isBn) "সময়" else "Time",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = timeOnlyFmt.format(Date(currentRem)),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
+                                }
                             }
                         }
-                    )
-                }
-                if (reminderEnabled) {
-                    OutlinedButton(
-                        onClick = { pickDateTime(reminderAt ?: System.currentTimeMillis()) { reminderAt = it } },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Reminder: ${DateFormatters.formatDateTime(reminderAt)}")
                     }
                 }
+
+                Text(
+                    text = if (isBn) {
+                        "* আবশ্যিক · স্ট্যাটাস নতুন টাস্কে স্বয়ংক্রিয়ভাবে \"${strings.notStarted}\" থাকবে"
+                    } else {
+                        "* Required · Status defaults to \"${strings.notStarted}\" for new tasks"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+
+                Spacer(Modifier.height(12.dp))
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    onSave(
-                        title,
-                        description,
-                        startDate,
-                        deadline,
-                        selectedCategoryId,
-                        existing?.status ?: TaskStatus.NOT_STARTED.name,
-                        reminderEnabled,
-                        if (reminderEnabled) reminderAt else null
-                    )
-                },
-                enabled = title.isNotBlank(),
-                modifier = Modifier.testTag("task_save_btn")
-            ) { Text(strings.confirm) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(strings.cancel) } }
-    )
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -631,9 +1202,24 @@ fun TaskDetailsScreen(
     }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text(task.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    titleContentColor = Color.White,
+                    navigationIconContentColor = Color.White,
+                    actionIconContentColor = Color.White
+                ),
+                title = {
+                    Text(
+                        text = task.title,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack, modifier = Modifier.testTag("task_back_btn")) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -666,160 +1252,275 @@ fun TaskDetailsScreen(
             )
         },
         floatingActionButton = {
-            // Single Plus Button with exact two menu items: Note, File
-            Box {
+            // Page 9 Floating Speed-Dial Card + Blue Rounded-16dp Plus/Close FAB
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (showAddMenu) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        shadowElevation = 6.dp,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                    ) {
+                        Column(modifier = Modifier.widthIn(min = 190.dp).padding(vertical = 6.dp)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        showAddMenu = false
+                                        onAddNote()
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Icon(
+                                    Icons.Filled.Description,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = strings.addNote,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        showAddMenu = false
+                                        showAddFileSourceDialog = true
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Icon(
+                                    Icons.Filled.AttachFile,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = strings.addFile,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
+
                 FloatingActionButton(
-                    onClick = { showAddMenu = true },
+                    onClick = { showAddMenu = !showAddMenu },
+                    shape = RoundedCornerShape(16.dp),
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = Color.White,
                     modifier = Modifier.testTag("task_detail_add_fab")
                 ) {
-                    Icon(Icons.Filled.Add, contentDescription = "Add Note or File")
-                }
-                DropdownMenu(expanded = showAddMenu, onDismissRequest = { showAddMenu = false }) {
-                    DropdownMenuItem(
-                        text = { Text(strings.addNote) },
-                        leadingIcon = { Icon(Icons.Filled.NoteAdd, null) },
-                        onClick = { showAddMenu = false; onAddNote() }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(strings.addFile) },
-                        leadingIcon = { Icon(Icons.Filled.AttachFile, null) },
-                        onClick = { showAddMenu = false; showAddFileSourceDialog = true }
+                    Icon(
+                        if (showAddMenu) Icons.Filled.Close else Icons.Filled.Add,
+                        contentDescription = "Add Note or File"
                     )
                 }
             }
         }
     ) { innerPadding ->
-        LazyColumn(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(horizontal = 16.dp),
-            contentPadding = PaddingValues(top = 8.dp, bottom = 84.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Compact Top Row: small Status Dropdown, KB Reference Icon, Reminder Icon, Edit Task Icon
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+            // Pure White Task Sub-Header Strip (Page 9: Status Pill + Quick Actions + Start/End dates)
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Box {
-                        val overdue = task.deadline != null && task.deadline < System.currentTimeMillis() && task.status != TaskStatus.COMPLETED.name
-                        val sColor = statusColorFor(task.status, overdue)
-                        OutlinedButton(
-                            onClick = { showStatusMenu = true },
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
-                        ) {
-                            Text(strings.taskStatusLabel(task.status), color = sColor, fontWeight = FontWeight.SemiBold)
-                            Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = sColor)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Box {
+                            val overdue = task.deadline != null && task.deadline < System.currentTimeMillis() && task.status != TaskStatus.COMPLETED.name
+                            val pillBg = statusContainerColorFor(task.status, overdue)
+                            val pillFg = statusContentColorFor(task.status, overdue)
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = pillBg,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable { showStatusMenu = true }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = strings.taskStatusLabel(task.status),
+                                        color = pillFg,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Icon(
+                                        Icons.Filled.KeyboardArrowDown,
+                                        contentDescription = "Change status",
+                                        tint = pillFg,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            DropdownMenu(expanded = showStatusMenu, onDismissRequest = { showStatusMenu = false }) {
+                                TaskStatus.entries.forEach { st ->
+                                    DropdownMenuItem(
+                                        text = { Text(strings.taskStatusLabel(st.name)) },
+                                        onClick = {
+                                            showStatusMenu = false
+                                            onUpdateStatus(task, st)
+                                        }
+                                    )
+                                }
+                            }
                         }
-                        DropdownMenu(expanded = showStatusMenu, onDismissRequest = { showStatusMenu = false }) {
-                            TaskStatus.entries.forEach { st ->
-                                DropdownMenuItem(
-                                    text = { Text(strings.taskStatusLabel(st.name)) },
-                                    onClick = {
-                                        showStatusMenu = false
-                                        onUpdateStatus(task, st)
-                                    }
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (task.categoryId != null) {
+                                IconButton(onClick = { onOpenCategory(task.categoryId) }) {
+                                    Icon(
+                                        Icons.Filled.ChatBubbleOutline,
+                                        contentDescription = "Knowledge Base Category",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                            IconButton(onClick = { showEditDialog = true }) {
+                                Icon(
+                                    if (task.reminderEnabled) Icons.Filled.NotificationsActive else Icons.Filled.NotificationsNone,
+                                    contentDescription = "Reminder",
+                                    tint = if (task.reminderEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            IconButton(onClick = { showEditDialog = true }) {
+                                Icon(
+                                    Icons.Filled.Edit,
+                                    contentDescription = strings.editTask,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
                     }
 
-                    Row {
-                        if (task.categoryId != null) {
-                            IconButton(onClick = { onOpenCategory(task.categoryId) }) {
-                                Icon(Icons.Filled.Folder, contentDescription = "Knowledge Base Category")
-                            }
-                        }
-                        IconButton(onClick = { showEditDialog = true }) {
-                            Icon(
-                                if (task.reminderEnabled) Icons.Filled.NotificationsActive else Icons.Filled.NotificationsNone,
-                                contentDescription = "Reminder",
-                                tint = if (task.reminderEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        Text(
+                            text = "Start: ${DateFormatters.formatDate(task.startDate)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (task.deadline != null) {
+                            Text(
+                                text = "End: ${DateFormatters.formatDate(task.deadline)}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        IconButton(onClick = { showEditDialog = true }) {
-                            Icon(Icons.Filled.Edit, contentDescription = strings.editTask)
-                        }
+                    }
+
+                    if (task.description.isNotBlank()) {
+                        Text(
+                            text = task.description,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
 
-            // Compact Dates & Subtle Description (no large description block)
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    Text("Start: ${DateFormatters.formatDate(task.startDate)}", style = MaterialTheme.typography.labelMedium)
-                    if (task.deadline != null) {
-                        Text("End: ${DateFormatters.formatDate(task.deadline)}", style = MaterialTheme.typography.labelMedium)
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp),
+                contentPadding = PaddingValues(top = 14.dp, bottom = 92.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // Notes FIRST
+                item {
+                    Text(
+                        text = strings.notesTab,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                if (notes.isEmpty()) {
+                    item {
+                        Text(
+                            text = strings.noResults,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    items(notes, key = { it.id }) { note ->
+                        InlineNoteCard(
+                            strings = strings,
+                            note = note,
+                            onEdit = { onEditNote(note) },
+                            onDelete = { deleteNoteTarget = note },
+                            onToggleCheckbox = { idx, checked -> onToggleCheckbox(note, idx, checked) },
+                            onExportPdf = { onExportNote(note, false) },
+                            onExportWord = { onExportNote(note, true) }
+                        )
                     }
                 }
-                if (task.description.isNotBlank()) {
+
+                // Files SECOND
+                item {
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = task.description,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis
+                        text = strings.filesTab,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
                     )
-                }
-            }
-
-            // Notes FIRST (Full Inline, Newest First)
-            item {
-                Text("${strings.notesTab} (${notes.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            }
-            if (notes.isEmpty()) {
-                item {
-                    Text(strings.noResults, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            } else {
-                items(notes, key = { it.id }) { note ->
-                    InlineNoteCard(
-                        strings = strings,
-                        note = note,
-                        onEdit = { onEditNote(note) },
-                        onDelete = { deleteNoteTarget = note },
-                        onToggleCheckbox = { idx, checked -> onToggleCheckbox(note, idx, checked) },
-                        onExportPdf = { onExportNote(note, false) },
-                        onExportWord = { onExportNote(note, true) }
-                    )
-                }
-            }
-
-            // Files SECOND
-            item {
-                Spacer(Modifier.height(4.dp))
-                Text("${strings.filesTab} (${files.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(6.dp))
-                Box(modifier = Modifier.heightIn(min = 180.dp, max = 520.dp)) {
-                    FileVaultSection(
-                        strings = strings,
-                        parentTitle = task.title,
-                        files = files,
-                        downloadProgress = downloadProgress,
-                        largeFileThresholdBytes = largeFileThresholdBytes,
-                        onInspectFiles = onInspectFiles,
-                        onImportFiles = onImportFiles,
-                        onOpenFile = onOpenFile,
-                        onDownloadFile = onDownloadFile,
-                        onSaveFileToDevice = onSaveFileToDevice,
-                        onShareFiles = onShareFiles,
-                        onRenameFile = onRenameFile,
-                        onUpdateFileDescription = onUpdateFileDescription,
-                        onRemoveLocalCopy = onRemoveLocalCopy,
-                        onDeleteFile = onDeleteFile,
-                        onExportZip = onExportZip,
-                        onCreateCameraTarget = onCreateCameraTarget,
-                        onImportCameraPhoto = onImportCameraPhoto,
-                        onCameraMessage = onCameraMessage,
-                        showHeader = false
-                    )
+                    Spacer(Modifier.height(6.dp))
+                    Box(modifier = Modifier.heightIn(min = 160.dp, max = 520.dp)) {
+                        FileVaultSection(
+                            strings = strings,
+                            parentTitle = task.title,
+                            files = files,
+                            downloadProgress = downloadProgress,
+                            largeFileThresholdBytes = largeFileThresholdBytes,
+                            onInspectFiles = onInspectFiles,
+                            onImportFiles = onImportFiles,
+                            onOpenFile = onOpenFile,
+                            onDownloadFile = onDownloadFile,
+                            onSaveFileToDevice = onSaveFileToDevice,
+                            onShareFiles = onShareFiles,
+                            onRenameFile = onRenameFile,
+                            onUpdateFileDescription = onUpdateFileDescription,
+                            onRemoveLocalCopy = onRemoveLocalCopy,
+                            onDeleteFile = onDeleteFile,
+                            onExportZip = onExportZip,
+                            onCreateCameraTarget = onCreateCameraTarget,
+                            onImportCameraPhoto = onImportCameraPhoto,
+                            onCameraMessage = onCameraMessage,
+                            showHeader = false
+                        )
+                    }
                 }
             }
         }
@@ -949,5 +1650,25 @@ private fun statusColorFor(status: String, overdue: Boolean): Color {
         TaskStatus.IN_PROGRESS.name -> StatusInProgress
         TaskStatus.PENDING.name -> StatusPending
         else -> StatusNotStarted
+    }
+}
+
+private fun statusContainerColorFor(status: String, overdue: Boolean): Color {
+    if (overdue) return Color(0xFFFEE2E2)
+    return when (status) {
+        TaskStatus.COMPLETED.name -> Color(0xFFDCFCE7)
+        TaskStatus.IN_PROGRESS.name -> Color(0xFFDBEAFE)
+        TaskStatus.PENDING.name -> Color(0xFFFEF3C7)
+        else -> Color(0xFFE8EEF5)
+    }
+}
+
+private fun statusContentColorFor(status: String, overdue: Boolean): Color {
+    if (overdue) return StatusOverdue
+    return when (status) {
+        TaskStatus.COMPLETED.name -> Color(0xFF15803D)
+        TaskStatus.IN_PROGRESS.name -> Color(0xFF1D4ED8)
+        TaskStatus.PENDING.name -> Color(0xFFB45309)
+        else -> Color(0xFF475569)
     }
 }

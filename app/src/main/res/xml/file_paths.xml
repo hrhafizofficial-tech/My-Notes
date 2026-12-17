@@ -4,4 +4,5 @@
     <cache-path name="cached_files" path="cached_files/" />
     <cache-path name="exports" path="exports/" />
     <cache-path name="camera_captures" path="camera_captures/" />
+    <files-path name="local_backups" path="local_backups/" />
 </paths>
