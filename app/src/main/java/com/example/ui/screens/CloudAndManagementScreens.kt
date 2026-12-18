@@ -93,7 +93,7 @@ fun CloudStorageScreen(
                             }
                             HorizontalDivider()
                             Text(
-                                "If you see 'unregistered on api console', register an Android OAuth Client ID in Google Cloud Console (Project: gen-lang-client-0868240688) and enable Google Drive API:",
+                                "If you see 'unregistered on api console', verify Android OAuth Client ID (${context.getString(com.example.R.string.google_android_client_id)}) and enable Google Drive API in Google Cloud Console:",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

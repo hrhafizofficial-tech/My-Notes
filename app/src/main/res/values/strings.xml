@@ -1,4 +1,5 @@
 <resources>
     <string name="app_name">My Notes</string>
-    <string name="google_web_client_id" translatable="false">1075120061914-2kbb4q249evi3rifjpgeibgk1a2918lt.apps.googleusercontent.com</string>
+    <string name="google_web_client_id" translatable="false">180764377127-842dgc8r7nubv5fjj231gcrihm8qtf02.apps.googleusercontent.com</string>
+    <string name="google_android_client_id" translatable="false">180764377127-ap25ln8j3obq16t37qhpag3tltnk36fv.apps.googleusercontent.com</string>
 </resources>

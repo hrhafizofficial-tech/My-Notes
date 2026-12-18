@@ -38,12 +38,24 @@ $("retry-online-btn").addEventListener("click", () => {
   if (navigator.onLine && state.accessToken) syncFromDrive();
 });
 
+const originHint = $("current-origin-text");
+if (originHint) originHint.textContent = window.location.origin;
+
+const LEGACY_WEB_CLIENT_ID = "1075120061914-2kbb4q249evi3rifjpgeibgk1a2918lt.apps.googleusercontent.com";
+const savedWebClientId = localStorage.getItem("ip_web_client_id");
+if (savedWebClientId && savedWebClientId !== LEGACY_WEB_CLIENT_ID && $("web-client-id-input")) {
+  $("web-client-id-input").value = savedWebClientId;
+} else if (savedWebClientId === LEGACY_WEB_CLIENT_ID) {
+  localStorage.removeItem("ip_web_client_id");
+}
+
 $("google-signin-btn").addEventListener("click", () => {
   const clientId = $("web-client-id-input").value.trim();
   if (!clientId) {
     alert("Enter your Google Web OAuth Client ID first.");
     return;
   }
+  localStorage.setItem("ip_web_client_id", clientId);
   if (!window.google?.accounts?.oauth2) {
     alert("Google Identity Services script still loading or blocked offline.");
     return;

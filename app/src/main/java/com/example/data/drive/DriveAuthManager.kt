@@ -113,7 +113,8 @@ class DriveAuthManager(
             statusCode == 10 ||
             statusCode == 28442
         ) {
-            "Register Android OAuth Client ID (${context.packageName}, SHA-1: ${getAppSigningSha1()}) and enable Google Drive API in Cloud Project gen-lang-client-0868240688."
+            val androidClientId = context.getString(com.example.R.string.google_android_client_id)
+            "Verify Android OAuth Client ID ($androidClientId) for ${context.packageName} (SHA-1: ${getAppSigningSha1()}) and enable Google Drive API in Google Cloud Console."
         } else {
             raw.ifBlank { "Authorization failed" }
         }

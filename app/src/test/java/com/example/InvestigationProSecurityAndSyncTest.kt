@@ -310,6 +310,6 @@ class InvestigationProSecurityAndSyncTest {
         val formatted = driveAuth.formatOAuthError(IllegalStateException("28442: unregistered on api console"))
         assertTrue(formatted.contains("3A:9D:1F:2D"))
         assertTrue(formatted.contains(context.packageName))
-        assertTrue(formatted.contains("gen-lang-client-0868240688"))
+        assertTrue(formatted.contains("180764377127-ap25ln8j3obq16t37qhpag3tltnk36fv.apps.googleusercontent.com"))
     }
 }
