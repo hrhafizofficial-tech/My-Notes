@@ -1,19 +1,4 @@
-// RichNoteParser, Starter Categories, and BN/EN Translations matching Android app models
-
-export const STARTER_CATEGORIES = [
-  { name: "হত্যা", iconName: "Security", colorHex: 0xFFC62828, emoji: "🎯" },
-  { name: "মারামারি", iconName: "Warning", colorHex: 0xFFD95B16, emoji: "⚡" },
-  { name: "জিডি", iconName: "Description", colorHex: 0xFF1565C0, emoji: "📄" },
-  { name: "ঝগড়া", iconName: "Warning", colorHex: 0xFFAD1457, emoji: "💬" },
-  { name: "চুরি", iconName: "Security", colorHex: 0xFF6B3FA0, emoji: "🔒" },
-  { name: "আইন", iconName: "Gavel", colorHex: 0xFF142B4F, emoji: "⚖️" },
-  { name: "তদন্ত", iconName: "Search", colorHex: 0xFF00796B, emoji: "🔍" },
-  { name: "জমি", iconName: "Land", colorHex: 0xFF0E7C5B, emoji: "📍" },
-  { name: "প্রযুক্তি", iconName: "Tech", colorHex: 0xFF1976D2, emoji: "💻" },
-  { name: "হিসাব", iconName: "Account", colorHex: 0xFF2E7D32, emoji: "🧮" },
-  { name: "বই", iconName: "Book", colorHex: 0xFF5D4037, emoji: "📘" },
-  { name: "অন্যান্য", iconName: "Archive", colorHex: 0xFF455A64, emoji: "🗂️" }
-];
+// RichNote conversions (Android RichNoteDocument <-> Live WYSIWYG Editor HTML) & Translations
 
 export const CATEGORY_ICON_EMOJI = {
   Security: "🎯",
@@ -70,94 +55,6 @@ export function decodeBodyJson(bodyJson) {
   };
 }
 
-export function fromMarkup(raw) {
-  const lines = String(raw ?? "").split("\n");
-  const blocks = [];
-  let i = 0;
-  while (i < lines.length) {
-    const line = lines[i];
-    const trimmedStart = line.replace(/^\s+/, "");
-    const trimmed = line.trim();
-    if (trimmedStart.startsWith("### ")) {
-      blocks.push({ type: "H3", text: trimmedStart.slice(4), checked: false, rows: [], url: "" });
-    } else if (trimmedStart.startsWith("## ")) {
-      blocks.push({ type: "H2", text: trimmedStart.slice(3), checked: false, rows: [], url: "" });
-    } else if (trimmedStart.startsWith("# ")) {
-      blocks.push({ type: "H1", text: trimmedStart.slice(2), checked: false, rows: [], url: "" });
-    } else if (trimmedStart.toLowerCase().startsWith("- [x] ")) {
-      blocks.push({ type: "CHECKBOX", text: trimmedStart.slice(6), checked: true, rows: [], url: "" });
-    } else if (trimmedStart.startsWith("- [ ] ")) {
-      blocks.push({ type: "CHECKBOX", text: trimmedStart.slice(6), checked: false, rows: [], url: "" });
-    } else if (trimmedStart.startsWith("- ")) {
-      blocks.push({ type: "BULLET", text: trimmedStart.slice(2), checked: false, rows: [], url: "" });
-    } else if (/^\d+\.\s/.test(trimmedStart)) {
-      blocks.push({
-        type: "NUMBERED",
-        text: trimmedStart.replace(/^\d+\.\s+/, ""),
-        checked: false,
-        rows: [],
-        url: ""
-      });
-    } else if (trimmed.startsWith("![") && trimmed.includes("](") && trimmed.endsWith(")")) {
-      const cap = trimmed.slice(2, trimmed.indexOf("]("));
-      const url = trimmed.slice(trimmed.indexOf("](") + 2, -1);
-      blocks.push({ type: "IMAGE", text: cap, checked: false, rows: [], url });
-    } else if (trimmed.startsWith("|") && trimmed.endsWith("|")) {
-      const tableRows = [];
-      while (i < lines.length && lines[i].trim().startsWith("|") && lines[i].trim().endsWith("|")) {
-        const inner = lines[i].trim().replace(/^\|+|\|+$/g, "");
-        if (inner.replace(/[-|\s]/g, "") !== "") {
-          tableRows.push(inner.split("|").map((c) => c.trim()));
-        }
-        i++;
-      }
-      blocks.push({ type: "TABLE", text: "", checked: false, rows: tableRows, url: "" });
-      continue;
-    } else {
-      blocks.push({ type: "PARAGRAPH", text: line, checked: false, rows: [], url: "" });
-    }
-    i++;
-  }
-  return { blocks };
-}
-
-export function toMarkup(doc) {
-  let num = 0;
-  return (doc?.blocks || [])
-    .map((b) => {
-      switch (b.type) {
-        case "H1":
-          num = 0;
-          return `# ${b.text || ""}`;
-        case "H2":
-          num = 0;
-          return `## ${b.text || ""}`;
-        case "H3":
-          num = 0;
-          return `### ${b.text || ""}`;
-        case "BULLET":
-          num = 0;
-          return `- ${b.text || ""}`;
-        case "NUMBERED":
-          num += 1;
-          return `${num}. ${b.text || ""}`;
-        case "CHECKBOX":
-          num = 0;
-          return b.checked ? `- [x] ${b.text || ""}` : `- [ ] ${b.text || ""}`;
-        case "IMAGE":
-          num = 0;
-          return `![${b.text || ""}](${b.url || ""})`;
-        case "TABLE":
-          num = 0;
-          return (b.rows || []).map((r) => `| ${r.join(" | ")} |`).join("\n");
-        default:
-          num = 0;
-          return b.text || "";
-      }
-    })
-    .join("\n");
-}
-
 export function toPlainPreview(doc) {
   return (doc?.blocks || [])
     .map((b) => {
@@ -172,17 +69,13 @@ export function toPlainPreview(doc) {
     .slice(0, 180);
 }
 
-function renderInlineMarkup(text) {
+export function renderInlineMarkup(text) {
   let out = esc(text);
-  // Links: [label](https://...)
   out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, (_, label, url) => {
     return `<a href="${url}" target="_blank" rel="noopener noreferrer" class="rich-link">${label}</a>`;
   });
-  // Bold **text**
   out = out.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-  // Underline __text__
   out = out.replace(/__([^_]+)__/g, "<u>$1</u>");
-  // Italic _text_
   out = out.replace(/_([^_]+)_/g, "<em>$1</em>");
   return out;
 }
@@ -233,6 +126,190 @@ export function renderRichBlocksHtml(bodyJson, noteId) {
     .join("");
 }
 
+// Convert Android RichNoteDocument -> Live WYSIWYG HTML for contenteditable
+export function richDocToEditorHtml(doc) {
+  const blocks = doc?.blocks || [];
+  if (!blocks.length) return "<p><br></p>";
+
+  const parts = [];
+  let i = 0;
+  while (i < blocks.length) {
+    const b = blocks[i];
+    if (b.type === "BULLET") {
+      const lis = [];
+      while (i < blocks.length && blocks[i].type === "BULLET") {
+        lis.push(`<li>${renderInlineMarkup(blocks[i].text) || "<br>"}</li>`);
+        i++;
+      }
+      parts.push(`<ul>${lis.join("")}</ul>`);
+      continue;
+    }
+    if (b.type === "NUMBERED") {
+      const lis = [];
+      while (i < blocks.length && blocks[i].type === "NUMBERED") {
+        lis.push(`<li>${renderInlineMarkup(blocks[i].text) || "<br>"}</li>`);
+        i++;
+      }
+      parts.push(`<ol>${lis.join("")}</ol>`);
+      continue;
+    }
+    if (b.type === "H1") {
+      parts.push(`<h1>${renderInlineMarkup(b.text) || "<br>"}</h1>`);
+    } else if (b.type === "H2") {
+      parts.push(`<h2>${renderInlineMarkup(b.text) || "<br>"}</h2>`);
+    } else if (b.type === "H3") {
+      parts.push(`<h3>${renderInlineMarkup(b.text) || "<br>"}</h3>`);
+    } else if (b.type === "CHECKBOX") {
+      parts.push(
+        `<div class="wysiwyg-check ${b.checked ? "checked" : ""}">` +
+          `<input type="checkbox" contenteditable="false" ${b.checked ? "checked" : ""} />` +
+          `<span class="wysiwyg-check-text">${renderInlineMarkup(b.text) || "<br>"}</span>` +
+        `</div>`
+      );
+    } else if (b.type === "TABLE") {
+      const rows = b.rows || [];
+      if (rows.length) {
+        parts.push(
+          `<table class="rich-table wysiwyg-table"><tbody>` +
+            rows.map((r, rIdx) => `<tr>${r.map((c) => (rIdx === 0 ? `<th>${esc(c) || "<br>"}</th>` : `<td>${esc(c) || "<br>"}</td>`)).join("")}</tr>`).join("") +
+          `</tbody></table><p><br></p>`
+        );
+      }
+    } else if (b.type === "IMAGE") {
+      parts.push(`<p>🖼️ ${esc(b.text || b.url || "Image")}</p>`);
+    } else {
+      parts.push(`<p>${b.text ? renderInlineMarkup(b.text) : "<br>"}</p>`);
+    }
+    i++;
+  }
+  return parts.join("");
+}
+
+function serializeInlineNodes(node) {
+  if (!node) return "";
+  if (node.nodeType === 3) {
+    return node.nodeValue || "";
+  }
+  if (node.nodeType !== 1) return "";
+
+  const tag = node.tagName.toUpperCase();
+  if (tag === "BR") return "";
+  if (tag === "INPUT") return "";
+
+  let inner = "";
+  for (const child of node.childNodes) {
+    inner += serializeInlineNodes(child);
+  }
+  if (!inner) return "";
+
+  if (tag === "A") {
+    const href = node.getAttribute("href") || "";
+    if (/^https?:\/\//i.test(href)) return `[${inner}](${href})`;
+    return inner;
+  }
+
+  let out = inner;
+  const style = node.style || {};
+  const isBold = tag === "B" || tag === "STRONG" || style.fontWeight === "bold" || Number(style.fontWeight) >= 600;
+  const isItalic = tag === "I" || tag === "EM" || style.fontStyle === "italic";
+  const isUnderline = tag === "U" || (style.textDecoration || "").includes("underline") || (style.textDecorationLine || "").includes("underline");
+
+  if (isUnderline && !(tag === "A")) out = `__${out}__`;
+  if (isItalic) out = `_${out}_`;
+  if (isBold) out = `**${out}**`;
+  return out;
+}
+
+// Convert Live WYSIWYG contenteditable DOM -> Android RichNoteDocument
+export function editorElementToRichDoc(rootEl) {
+  const blocks = [];
+
+  function walkBlock(el) {
+    if (!el) return;
+    if (el.nodeType === 3) {
+      const txt = (el.nodeValue || "").replace(/\u00a0/g, " ");
+      if (txt.trim()) blocks.push({ type: "PARAGRAPH", text: txt, checked: false, rows: [], url: "" });
+      return;
+    }
+    if (el.nodeType !== 1) return;
+    const tag = el.tagName.toUpperCase();
+
+    if (el.classList?.contains("wysiwyg-check")) {
+      const cb = el.querySelector('input[type="checkbox"]');
+      const span = el.querySelector(".wysiwyg-check-text") || el;
+      const text = serializeInlineNodes(span).replace(/\u00a0/g, " ").trimEnd();
+      blocks.push({ type: "CHECKBOX", text, checked: Boolean(cb?.checked), rows: [], url: "" });
+      return;
+    }
+
+    if (tag === "H1") {
+      blocks.push({ type: "H1", text: serializeInlineNodes(el).replace(/\u00a0/g, " ").trimEnd(), checked: false, rows: [], url: "" });
+      return;
+    }
+    if (tag === "H2") {
+      blocks.push({ type: "H2", text: serializeInlineNodes(el).replace(/\u00a0/g, " ").trimEnd(), checked: false, rows: [], url: "" });
+      return;
+    }
+    if (tag === "H3" || tag === "H4") {
+      blocks.push({ type: "H3", text: serializeInlineNodes(el).replace(/\u00a0/g, " ").trimEnd(), checked: false, rows: [], url: "" });
+      return;
+    }
+    if (tag === "UL") {
+      for (const li of el.children) {
+        if (li.tagName?.toUpperCase() === "LI") {
+          blocks.push({ type: "BULLET", text: serializeInlineNodes(li).replace(/\u00a0/g, " ").trimEnd(), checked: false, rows: [], url: "" });
+        }
+      }
+      return;
+    }
+    if (tag === "OL") {
+      for (const li of el.children) {
+        if (li.tagName?.toUpperCase() === "LI") {
+          blocks.push({ type: "NUMBERED", text: serializeInlineNodes(li).replace(/\u00a0/g, " ").trimEnd(), checked: false, rows: [], url: "" });
+        }
+      }
+      return;
+    }
+    if (tag === "TABLE") {
+      const rows = [];
+      for (const tr of el.querySelectorAll("tr")) {
+        const row = [];
+        for (const cell of tr.querySelectorAll("th, td")) {
+          row.push((cell.textContent || "").replace(/\u00a0/g, " ").trim());
+        }
+        if (row.length) rows.push(row);
+      }
+      if (rows.length) blocks.push({ type: "TABLE", text: "", checked: false, rows, url: "" });
+      return;
+    }
+    if (tag === "P" || tag === "DIV" || tag === "SECTION" || tag === "BLOCKQUOTE") {
+      const hasBlockChildren = Array.from(el.children).some((c) => {
+        const ct = c.tagName.toUpperCase();
+        return ["H1", "H2", "H3", "H4", "UL", "OL", "TABLE", "P", "DIV"].includes(ct) || c.classList?.contains("wysiwyg-check");
+      });
+      if (hasBlockChildren) {
+        for (const child of el.childNodes) walkBlock(child);
+      } else {
+        const text = serializeInlineNodes(el).replace(/\u00a0/g, " ").trimEnd();
+        blocks.push({ type: "PARAGRAPH", text, checked: false, rows: [], url: "" });
+      }
+      return;
+    }
+
+    const fallback = serializeInlineNodes(el).replace(/\u00a0/g, " ").trimEnd();
+    if (fallback) blocks.push({ type: "PARAGRAPH", text: fallback, checked: false, rows: [], url: "" });
+  }
+
+  for (const child of rootEl.childNodes) {
+    walkBlock(child);
+  }
+
+  while (blocks.length > 1 && blocks[blocks.length - 1].type === "PARAGRAPH" && !blocks[blocks.length - 1].text) {
+    blocks.pop();
+  }
+  return { blocks };
+}
+
 export const STRINGS = {
   BN: {
     appName: "My Notes",
@@ -269,6 +346,7 @@ export const STRINGS = {
     categoriesCount: "ক্যাটাগরি",
     tasksCount: "টাস্ক",
     notesCount: "নোট",
+    noCategories: "কোনো ক্যাটাগরি নেই। '+ নতুন ক্যাটাগরি' চাপুন অথবা অ্যান্ড্রয়েড থেকে সিঙ্ক করুন।",
     noTasks: "কোনো টাস্ক নেই। '+ নতুন টাস্ক' চাপুন।",
     noNotes: "কোনো নোট নেই। '+ নোট যোগ করুন' চাপুন।",
     noFiles: "কোনো ফাইল নেই। ফাইল সিলেক্ট করুন বা ড্র্যাগ করে ছাড়ুন।",
@@ -311,6 +389,7 @@ export const STRINGS = {
     categoriesCount: "Categories",
     tasksCount: "Tasks",
     notesCount: "Notes",
+    noCategories: "No categories yet. Click '+ New Category' or sync from Android.",
     noTasks: "No tasks yet. Click '+ New Task' to create one.",
     noNotes: "No notes yet. Click '+ Add Note' to create one.",
     noFiles: "No files yet. Select or drag & drop files above.",

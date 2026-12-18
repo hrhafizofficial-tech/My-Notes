@@ -1,17 +1,16 @@
 import { WebDriveClient } from "./drive.js";
 import { decryptBackupPackage } from "./crypto.js";
 import {
-  STARTER_CATEGORIES,
   CATEGORY_ICON_EMOJI,
   THEME_PRESETS,
   STRINGS,
   colorLongToCss,
   esc,
   decodeBodyJson,
-  fromMarkup,
-  toMarkup,
   toPlainPreview,
-  renderRichBlocksHtml
+  renderRichBlocksHtml,
+  richDocToEditorHtml,
+  editorElementToRichDoc
 } from "./richNote.js";
 
 const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file openid email profile";
@@ -95,7 +94,45 @@ if (savedWebClientId && savedWebClientId !== LEGACY_WEB_CLIENT_ID && $("web-clie
   localStorage.removeItem("ip_web_client_id");
 }
 
-$("google-signin-btn").addEventListener("click", () => {
+function persistSession(accessToken, expiresInSec) {
+  state.accessToken = accessToken;
+  const ttlMs = Math.max(300, Number(expiresInSec || 3600) - 90) * 1000;
+  localStorage.setItem("ip_access_token", accessToken);
+  localStorage.setItem("ip_token_expires_at", String(Date.now() + ttlMs));
+  localStorage.setItem("ip_signed_in", "1");
+}
+
+function clearPersistedSession() {
+  state.accessToken = null;
+  localStorage.removeItem("ip_access_token");
+  localStorage.removeItem("ip_token_expires_at");
+  localStorage.removeItem("ip_signed_in");
+  localStorage.removeItem("ip_user_profile");
+  localStorage.removeItem("ip_cached_snapshot");
+}
+
+function saveCachedSnapshot() {
+  try {
+    localStorage.setItem("ip_cached_snapshot", JSON.stringify(state.snapshot));
+  } catch (_) {}
+}
+
+function createTokenClient(clientId, onSuccess, onError) {
+  return window.google.accounts.oauth2.initTokenClient({
+    client_id: clientId,
+    scope: DRIVE_SCOPE,
+    callback: async (resp) => {
+      if (resp.error || !resp.access_token) {
+        if (onError) onError(resp.error || "Unknown");
+        return;
+      }
+      persistSession(resp.access_token, resp.expires_in);
+      if (onSuccess) await onSuccess(resp);
+    }
+  });
+}
+
+function launchGoogleSignIn(forcePrompt = null) {
   const clientId = $("web-client-id-input").value.trim();
   if (!clientId) {
     alert("Google Web OAuth Client ID দিন।");
@@ -106,23 +143,27 @@ $("google-signin-btn").addEventListener("click", () => {
     alert("Google Identity Services লোড হচ্ছে বা অফলাইন।");
     return;
   }
-  const tokenClient = window.google.accounts.oauth2.initTokenClient({
-    client_id: clientId,
-    scope: DRIVE_SCOPE,
-    callback: async (resp) => {
-      if (resp.error || !resp.access_token) {
-        alert("OAuth login ব্যর্থ হয়েছে: " + (resp.error || "Unknown"));
-        return;
-      }
-      state.accessToken = resp.access_token;
+  const alreadySigned = localStorage.getItem("ip_signed_in") === "1";
+  const promptMode = forcePrompt !== null ? forcePrompt : (alreadySigned ? "" : "select_account");
+  const tokenClient = createTokenClient(
+    clientId,
+    async () => {
       await fetchUserProfile();
       $("auth-gate").classList.add("hidden");
       $("app-shell").classList.remove("hidden");
       await syncFromDrive();
+    },
+    (err) => {
+      alert("OAuth login ব্যর্থ হয়েছে: " + err);
     }
+  );
+  tokenClient.requestAccessToken({
+    prompt: promptMode,
+    hint: state.profile.email || undefined
   });
-  tokenClient.requestAccessToken({ prompt: "consent" });
-});
+}
+
+$("google-signin-btn").addEventListener("click", () => launchGoogleSignIn());
 
 async function fetchUserProfile() {
   try {
@@ -132,6 +173,7 @@ async function fetchUserProfile() {
     if (res.ok) {
       const info = await res.json();
       state.profile = { name: info.name || "Google User", email: info.email || "" };
+      localStorage.setItem("ip_user_profile", JSON.stringify(state.profile));
       $("profile-name").textContent = state.profile.name;
       $("profile-email").textContent = state.profile.email;
     }
@@ -158,7 +200,7 @@ document.addEventListener("click", () => {
 
 $("logout-btn").addEventListener("click", () => {
   if (state.unsavedWork && !confirm("কিছু পরিবর্তন সেভ হয়নি। লগআউট করবেন?")) return;
-  state.accessToken = null;
+  clearPersistedSession();
   $("app-shell").classList.add("hidden");
   $("auth-gate").classList.remove("hidden");
 });
@@ -179,7 +221,6 @@ document.querySelectorAll(".nav-btn").forEach((btn) => {
   btn.addEventListener("click", () => setRoute(btn.dataset.route));
 });
 
-$("sync-indicator").addEventListener("click", () => syncFromDrive());
 $("global-search").addEventListener("input", () => render());
 
 document.addEventListener("keydown", (e) => {
@@ -199,40 +240,20 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
-function seedStarterCategoriesIfEmpty() {
-  const existing = (state.snapshot.categories || []).filter((c) => !c.deletedAt);
-  if (existing.length > 0) return false;
-  const now = Date.now();
-  let num = 1;
-  state.snapshot.categories = STARTER_CATEGORIES.map((seed) => ({
-    id: crypto.randomUUID(),
-    number: num++,
-    name: seed.name,
-    description: "",
-    iconName: seed.iconName,
-    colorHex: seed.colorHex,
-    driveFolderId: null,
-    createdAt: now,
-    updatedAt: now,
-    deletedAt: null,
-    version: 1,
-    syncState: "SYNCED",
-    checksum: ""
-  }));
-  return true;
-}
-
 async function syncFromDrive() {
   if (!navigator.onLine) {
     updateOnlineBanner();
     setSyncPill("Offline");
     return;
   }
+  if (!state.accessToken) {
+    setSyncPill("Reconnect");
+    return;
+  }
   setSyncPill("Syncing...");
   try {
     const folders = await drive.ensureFolders();
     const sharedMeta = await drive.findFile("shared_data.json", folders.sharedDataId);
-    let seededNew = false;
     if (sharedMeta) {
       const remote = await drive.downloadJson(sharedMeta.id);
       if (remote && typeof remote === "object") {
@@ -247,8 +268,6 @@ async function syncFromDrive() {
           settings: { ...state.snapshot.settings, ...(remote.settings || {}) }
         };
       }
-    } else {
-      seededNew = seedStarterCategoriesIfEmpty();
     }
 
     const manifestMeta = await drive.findFile("drive_manifest.json", folders.manifestsId);
@@ -267,18 +286,17 @@ async function syncFromDrive() {
       }
     } catch (_) {}
 
-    if (seededNew) {
-      await pushSnapshotToDrive();
-    }
-
+    saveCachedSnapshot();
     applySyncedTheme();
     updateNavTranslations();
     setSyncPill("Synced ✓");
     render();
   } catch (err) {
     if (err.message === "AUTH_REQUIRED") {
-      setSyncPill("Re-login");
-      alert("Google সেশন মেয়াদ শেষ হয়েছে। অনুগ্রহ করে আবার সাইন-ইন করুন।");
+      state.accessToken = null;
+      localStorage.removeItem("ip_access_token");
+      localStorage.removeItem("ip_token_expires_at");
+      setSyncPill("Reconnect");
     } else {
       setSyncPill("Retry Sync");
       console.warn("Drive sync failed:", err.message);
@@ -287,8 +305,13 @@ async function syncFromDrive() {
 }
 
 async function pushSnapshotToDrive() {
+  saveCachedSnapshot();
   if (!navigator.onLine) {
-    alert("ইন্টারনেট সংযোগ নেই।");
+    setSyncPill("Offline");
+    return;
+  }
+  if (!state.accessToken) {
+    setSyncPill("Reconnect");
     return;
   }
   setSyncPill("Saving...");
@@ -298,10 +321,16 @@ async function pushSnapshotToDrive() {
     state.snapshot.updatedAt = Date.now();
     state.snapshot.revision = (state.snapshot.revision || 0) + 1;
     await drive.uploadJson("shared_data.json", folders.sharedDataId, state.snapshot, sharedMeta?.id || null);
+    saveCachedSnapshot();
     state.unsavedWork = false;
     setSyncPill("Synced ✓");
   } catch (err) {
-    setSyncPill("Save Failed");
+    if (err.message === "AUTH_REQUIRED") {
+      state.accessToken = null;
+      setSyncPill("Reconnect");
+    } else {
+      setSyncPill("Save Failed");
+    }
     console.warn("Save failed:", err.message);
   }
 }
@@ -654,7 +683,7 @@ function renderNoteEditorScreen() {
   const ctx = state.editorContext;
   const { notes } = getActiveData();
   const existing = ctx.noteId ? notes.find((n) => n.id === ctx.noteId) : null;
-  const initialMarkup = existing ? toMarkup(decodeBodyJson(existing.bodyJson)) : "";
+  const initialHtml = existing ? richDocToEditorHtml(decodeBodyJson(existing.bodyJson)) : "<p><br></p>";
   $("page-title").textContent = existing ? "নোট এডিট" : "নতুন নোট";
 
   const container = $("view-container");
@@ -662,7 +691,7 @@ function renderNoteEditorScreen() {
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap">
       <button id="ed-back" class="btn-secondary">${t("back")}</button>
       <div style="display:flex;gap:8px;align-items:center">
-        <span id="ed-status" class="muted-text" style="font-size:12px">লোকাল প্রস্তুত</span>
+        <span id="ed-status" class="muted-text" style="font-size:12px">প্রস্তুত</span>
         <button id="ed-save" class="btn-primary">${t("saveNow")}</button>
       </div>
     </div>
@@ -687,139 +716,173 @@ function renderNoteEditorScreen() {
         <button type="button" class="tool-btn" data-act="link">🔗 লিংক</button>
       </div>
 
-      <textarea id="ed-body" rows="14" placeholder="এখানে নোট লিখুন... (# হেডার, - বুলেট, 1. লিস্ট, - [ ] চেকলিস্ট)">${esc(initialMarkup)}</textarea>
+      <div id="ed-body" class="wysiwyg-editor" contenteditable="true" data-placeholder="এখানে নোট লিখুন...">${initialHtml}</div>
     </div>
   `;
 
   const bodyEl = $("ed-body");
+  try {
+    document.execCommand("defaultParagraphSeparator", false, "p");
+  } catch (_) {}
 
-  function pushUndo() {
-    state.editorUndo.push(bodyEl.value);
-    if (state.editorUndo.length > 40) state.editorUndo.shift();
-    state.editorRedo = [];
+  function markDirty() {
     state.unsavedWork = true;
-    $("ed-status").textContent = "অসংরক্ষিত পরিবর্তন...";
+    if ($("ed-status")) $("ed-status").textContent = "অসংরক্ষিত পরিবর্তন...";
   }
 
-  function applyLinePrefix(prefix) {
-    pushUndo();
-    const val = bodyEl.value;
-    const pos = bodyEl.selectionStart;
-    const lineStart = val.lastIndexOf("\n", pos - 1) + 1;
-    let lineEnd = val.indexOf("\n", pos);
-    if (lineEnd === -1) lineEnd = val.length;
-    const line = val.slice(lineStart, lineEnd);
+  function updateToolbarActiveStates() {
+    const sel = window.getSelection();
+    const inside = sel && bodyEl.contains(sel.anchorNode);
+    const setBtn = (act, active) => {
+      const btn = container.querySelector(`.tool-btn[data-act="${act}"]`);
+      if (btn) btn.classList.toggle("active", Boolean(active));
+    };
+    if (!inside) return;
+    try {
+      setBtn("bold", document.queryCommandState("bold"));
+      setBtn("italic", document.queryCommandState("italic"));
+      setBtn("underline", document.queryCommandState("underline"));
+      setBtn("bullet", document.queryCommandState("insertUnorderedList"));
+      setBtn("numbered", document.queryCommandState("insertOrderedList"));
+      const blk = (document.queryCommandValue("formatBlock") || "").toLowerCase();
+      setBtn("h1", blk === "h1");
+      setBtn("h2", blk === "h2");
+      setBtn("h3", blk === "h3");
+    } catch (_) {}
+  }
 
-    let stripped = line.replace(/^(#{1,3}\s+|- \[[ xX]\]\s+|- |\d+\.\s+)/, "");
-    const nextLine = line.startsWith(prefix) ? stripped : prefix + stripped;
-    bodyEl.value = val.slice(0, lineStart) + nextLine + val.slice(lineEnd);
-    const newCursor = lineStart + nextLine.length;
+  function toggleHeading(tag) {
     bodyEl.focus();
-    bodyEl.setSelectionRange(newCursor, newCursor);
+    const cur = (document.queryCommandValue("formatBlock") || "").toLowerCase();
+    document.execCommand("formatBlock", false, cur === tag ? "p" : tag);
+    markDirty();
+    updateToolbarActiveStates();
   }
 
-  function wrapSelection(left, right, fallbackText) {
-    pushUndo();
-    const val = bodyEl.value;
-    const start = bodyEl.selectionStart;
-    const end = bodyEl.selectionEnd;
-    const selected = val.slice(start, end) || fallbackText;
-    const replacement = `${left}${selected}${right}`;
-    bodyEl.value = val.slice(0, start) + replacement + val.slice(end);
+  function insertChecklistItem(afterNode = null) {
     bodyEl.focus();
-    bodyEl.setSelectionRange(start + left.length, start + left.length + selected.length);
+    const row = document.createElement("div");
+    row.className = "wysiwyg-check";
+    row.innerHTML = `<input type="checkbox" contenteditable="false" /><span class="wysiwyg-check-text"><br></span>`;
+
+    if (afterNode && afterNode.parentNode === bodyEl) {
+      afterNode.insertAdjacentElement("afterend", row);
+    } else {
+      const sel = window.getSelection();
+      let anchorBlock = sel?.anchorNode;
+      while (anchorBlock && anchorBlock !== bodyEl && anchorBlock.parentNode !== bodyEl) {
+        anchorBlock = anchorBlock.parentNode;
+      }
+      if (anchorBlock && anchorBlock !== bodyEl) {
+        anchorBlock.insertAdjacentElement("afterend", row);
+      } else {
+        bodyEl.appendChild(row);
+      }
+    }
+
+    const textSpan = row.querySelector(".wysiwyg-check-text");
+    const range = document.createRange();
+    range.selectNodeContents(textSpan);
+    range.collapse(true);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    markDirty();
   }
 
-  // Standard software smart-Enter behavior for Bullet, Numbered, and Checklist!
+  // Live checklist Enter continuation & checkbox toggle
+  bodyEl.addEventListener("change", (e) => {
+    if (e.target.matches('input[type="checkbox"]')) {
+      e.target.closest(".wysiwyg-check")?.classList.toggle("checked", e.target.checked);
+      markDirty();
+    }
+  });
+
   bodyEl.addEventListener("keydown", (e) => {
     if (e.key !== "Enter" || e.shiftKey) return;
-    const val = bodyEl.value;
-    const start = bodyEl.selectionStart;
-    const end = bodyEl.selectionEnd;
-    if (start !== end) return;
-    const lineStart = val.lastIndexOf("\n", start - 1) + 1;
-    const line = val.slice(lineStart, start);
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount) return;
+    const checkRow = (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement)?.closest?.(".wysiwyg-check");
+    if (!checkRow) return;
 
-    const numMatch = line.match(/^(\d+)\.\s+(.*)$/);
-    const checkMatch = line.match(/^- \[[ xX]\]\s+(.*)$/);
-    const bulletMatch = line.match(/^- (.*)$/);
-
-    if (!numMatch && !checkMatch && !bulletMatch) return;
     e.preventDefault();
-    pushUndo();
-
-    if (numMatch && numMatch[2].trim() === "") {
-      bodyEl.value = val.slice(0, lineStart) + "\n" + val.slice(start);
-      bodyEl.setSelectionRange(lineStart + 1, lineStart + 1);
+    const span = checkRow.querySelector(".wysiwyg-check-text");
+    const text = (span?.textContent || "").replace(/\u00a0/g, " ").trim();
+    if (!text) {
+      const p = document.createElement("p");
+      p.innerHTML = "<br>";
+      checkRow.replaceWith(p);
+      const r = document.createRange();
+      r.setStart(p, 0);
+      r.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(r);
+      markDirty();
       return;
     }
-    if (checkMatch && checkMatch[1].trim() === "") {
-      bodyEl.value = val.slice(0, lineStart) + "\n" + val.slice(start);
-      bodyEl.setSelectionRange(lineStart + 1, lineStart + 1);
-      return;
-    }
-    if (bulletMatch && bulletMatch[1].trim() === "") {
-      bodyEl.value = val.slice(0, lineStart) + "\n" + val.slice(start);
-      bodyEl.setSelectionRange(lineStart + 1, lineStart + 1);
-      return;
-    }
-
-    let insert = "\n";
-    if (numMatch) insert = `\n${Number(numMatch[1]) + 1}. `;
-    else if (checkMatch) insert = "\n- [ ] ";
-    else if (bulletMatch) insert = "\n- ";
-
-    bodyEl.value = val.slice(0, start) + insert + val.slice(end);
-    const nextPos = start + insert.length;
-    bodyEl.setSelectionRange(nextPos, nextPos);
+    insertChecklistItem(checkRow);
   });
 
   bodyEl.addEventListener("input", () => {
-    state.unsavedWork = true;
-    $("ed-status").textContent = "অসংরক্ষিত পরিবর্তন...";
+    markDirty();
+    updateToolbarActiveStates();
   });
+  bodyEl.addEventListener("keyup", updateToolbarActiveStates);
+  bodyEl.addEventListener("mouseup", updateToolbarActiveStates);
 
   container.querySelectorAll(".tool-btn").forEach((btn) => {
+    // Prevent losing text selection when clicking toolbar buttons!
+    btn.addEventListener("mousedown", (e) => e.preventDefault());
     btn.onclick = () => {
       const act = btn.dataset.act;
+      bodyEl.focus();
       if (act === "undo") {
-        if (state.editorUndo.length) {
-          state.editorRedo.push(bodyEl.value);
-          bodyEl.value = state.editorUndo.pop();
-        }
+        document.execCommand("undo", false, null);
       } else if (act === "redo") {
-        if (state.editorRedo.length) {
-          state.editorUndo.push(bodyEl.value);
-          bodyEl.value = state.editorRedo.pop();
-        }
-      } else if (act === "h1") applyLinePrefix("# ");
-      else if (act === "h2") applyLinePrefix("## ");
-      else if (act === "h3") applyLinePrefix("### ");
-      else if (act === "bold") wrapSelection("**", "**", "বোল্ড লেখা");
-      else if (act === "italic") wrapSelection("_", "_", "ইটালিক লেখা");
-      else if (act === "underline") wrapSelection("__", "__", "আন্ডারলাইন লেখা");
-      else if (act === "bullet") applyLinePrefix("- ");
-      else if (act === "numbered") {
-        const val = bodyEl.value;
-        const pos = bodyEl.selectionStart;
-        const prevLines = val.slice(0, val.lastIndexOf("\n", pos - 1) + 1).trimEnd().split("\n");
-        const prevMatch = (prevLines[prevLines.length - 1] || "").match(/^(\d+)\.\s+/);
-        applyLinePrefix(`${prevMatch ? Number(prevMatch[1]) + 1 : 1}. `);
-      } else if (act === "checkbox") applyLinePrefix("- [ ] ");
-      else if (act === "table") {
-        pushUndo();
-        const pos = bodyEl.selectionStart;
-        const tbl = `\n| শিরোনাম ১ | শিরোনাম ২ |\n| --- | --- |\n| তথ্য ১ | তথ্য ২ |\n`;
-        bodyEl.value = bodyEl.value.slice(0, pos) + tbl + bodyEl.value.slice(pos);
+        document.execCommand("redo", false, null);
+      } else if (act === "h1") {
+        toggleHeading("h1");
+      } else if (act === "h2") {
+        toggleHeading("h2");
+      } else if (act === "h3") {
+        toggleHeading("h3");
+      } else if (act === "bold") {
+        document.execCommand("bold", false, null);
+      } else if (act === "italic") {
+        document.execCommand("italic", false, null);
+      } else if (act === "underline") {
+        document.execCommand("underline", false, null);
+      } else if (act === "bullet") {
+        document.execCommand("insertUnorderedList", false, null);
+      } else if (act === "numbered") {
+        document.execCommand("insertOrderedList", false, null);
+      } else if (act === "checkbox") {
+        insertChecklistItem();
+      } else if (act === "table") {
+        const tblHtml = `<table class="rich-table wysiwyg-table"><tbody><tr><th>শিরোনাম ১</th><th>শিরোনাম ২</th></tr><tr><td>তথ্য ১</td><td>তথ্য ২</td></tr></tbody></table><p><br></p>`;
+        document.execCommand("insertHTML", false, tblHtml);
       } else if (act === "link") {
-        const label = prompt("লিংকের লেখা:", "Reference") || "Link";
+        const sel = window.getSelection();
+        const savedRange = sel && sel.rangeCount ? sel.getRangeAt(0).cloneRange() : null;
+        const selectedText = savedRange ? savedRange.toString().trim() : "";
+        const label = prompt("লিংকের লেখা:", selectedText || "Reference");
+        if (label === null) return;
         const url = prompt("URL লিখুন:", "https://");
         if (url && /^https?:\/\//i.test(url)) {
-          pushUndo();
-          const pos = bodyEl.selectionStart;
-          bodyEl.value = bodyEl.value.slice(0, pos) + `[${label}](${url})` + bodyEl.value.slice(pos);
+          bodyEl.focus();
+          if (savedRange) {
+            sel.removeAllRanges();
+            sel.addRange(savedRange);
+          }
+          document.execCommand(
+            "insertHTML",
+            false,
+            `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" class="rich-link">${esc(label || url)}</a>&nbsp;`
+          );
         }
       }
+      markDirty();
+      updateToolbarActiveStates();
     };
   });
 
@@ -834,8 +897,8 @@ async function saveCurrentEditorNote(closeAfter = true) {
   const ctx = state.editorContext;
   if (!ctx) return;
   const title = $("ed-title")?.value.trim() || "শিরোনামহীন নোট";
-  const raw = $("ed-body")?.value || "";
-  const doc = fromMarkup(raw);
+  const bodyEl = $("ed-body");
+  const doc = bodyEl ? editorElementToRichDoc(bodyEl) : { blocks: [] };
   const bodyJson = JSON.stringify(doc);
   const plainTextPreview = toPlainPreview(doc);
   const now = Date.now();
@@ -1134,35 +1197,27 @@ function renderKnowledge(container, query, data) {
   container.innerHTML = `
     <div class="section-head" style="margin-top:0">
       <h3>${t("knowledgeBase")} (${visibleCats.length})</h3>
-      <div style="display:flex;gap:8px">
-        ${cats.length === 0 ? `<button id="seed-starter-btn" class="btn-secondary">ডিফল্ট ১২টি ক্যাটাগরি যোগ করুন</button>` : ""}
-        <button id="add-cat-btn" class="btn-primary">${t("newCategory")}</button>
+      <button id="add-cat-btn" class="btn-primary">${t("newCategory")}</button>
+    </div>
+    ${visibleCats.length === 0 ? `<div class="card muted-text">${t("noCategories")}</div>` : `
+      <div class="kb-grid">
+        ${visibleCats.map((c) => {
+          const col = colorLongToCss(c.colorHex);
+          const emoji = CATEGORY_ICON_EMOJI[c.iconName] || "📁";
+          const cNotes = notes.filter((n) => n.parentType === "CATEGORY" && n.parentId === c.id).length;
+          return `
+            <div class="card cat-card" data-id="${esc(c.id)}">
+              <div class="cat-icon-box" style="background:${col}1f;color:${col}">${emoji}</div>
+              <div style="font-weight:700;font-size:15px">${esc(c.name)}</div>
+              <div class="muted-text" style="font-size:11px">${cNotes} ${t("notesCount")}</div>
+            </div>
+          `;
+        }).join("")}
       </div>
-    </div>
-    <div class="kb-grid">
-      ${visibleCats.map((c) => {
-        const col = colorLongToCss(c.colorHex);
-        const emoji = CATEGORY_ICON_EMOJI[c.iconName] || "📁";
-        const cNotes = notes.filter((n) => n.parentType === "CATEGORY" && n.parentId === c.id).length;
-        return `
-          <div class="card cat-card" data-id="${esc(c.id)}">
-            <div class="cat-icon-box" style="background:${col}1f;color:${col}">${emoji}</div>
-            <div style="font-weight:700;font-size:15px">${esc(c.name)}</div>
-            <div class="muted-text" style="font-size:11px">${cNotes} ${t("notesCount")}</div>
-          </div>
-        `;
-      }).join("")}
-    </div>
+    `}
   `;
 
   $("add-cat-btn").onclick = () => showCategoryModal();
-  if ($("seed-starter-btn")) {
-    $("seed-starter-btn").onclick = async () => {
-      seedStarterCategoriesIfEmpty();
-      render();
-      await pushSnapshotToDrive();
-    };
-  }
   container.querySelectorAll(".cat-card").forEach((el) => {
     el.onclick = () => {
       state.selectedCategoryId = el.dataset.id;
@@ -1528,3 +1583,71 @@ function render() {
   else if (state.route === "tasks") renderTasks(container, query, data);
   else if (state.route === "settings") renderSettings(container);
 }
+
+// Restore persisted Google Drive session immediately on page load / refresh
+(function restorePersistedSession() {
+  try {
+    const cachedSnap = localStorage.getItem("ip_cached_snapshot");
+    if (cachedSnap) {
+      const parsed = JSON.parse(cachedSnap);
+      if (parsed && typeof parsed === "object") {
+        state.snapshot = { ...state.snapshot, ...parsed };
+      }
+    }
+    const cachedProf = localStorage.getItem("ip_user_profile");
+    if (cachedProf) {
+      state.profile = JSON.parse(cachedProf);
+      $("profile-name").textContent = state.profile.name || "";
+      $("profile-email").textContent = state.profile.email || "";
+    }
+  } catch (_) {}
+
+  applySyncedTheme();
+  updateNavTranslations();
+
+  const savedToken = localStorage.getItem("ip_access_token");
+  const expiresAt = Number(localStorage.getItem("ip_token_expires_at") || 0);
+  const wasSignedIn = localStorage.getItem("ip_signed_in") === "1";
+
+  if (savedToken && Date.now() < expiresAt) {
+    state.accessToken = savedToken;
+    $("auth-gate").classList.add("hidden");
+    $("app-shell").classList.remove("hidden");
+    render();
+    syncFromDrive();
+  } else if (wasSignedIn) {
+    // Keep user inside app shell with cached data and refresh silently if possible
+    $("auth-gate").classList.add("hidden");
+    $("app-shell").classList.remove("hidden");
+    setSyncPill("Reconnect");
+    render();
+    const clientId = $("web-client-id-input")?.value?.trim();
+    if (clientId) {
+      let tries = 0;
+      const timer = setInterval(() => {
+        tries += 1;
+        if (window.google?.accounts?.oauth2) {
+          clearInterval(timer);
+          const tc = createTokenClient(clientId, async () => {
+            await fetchUserProfile();
+            await syncFromDrive();
+          });
+          try {
+            tc.requestAccessToken({ prompt: "", hint: state.profile.email || undefined });
+          } catch (_) {}
+        } else if (tries > 20) {
+          clearInterval(timer);
+        }
+      }, 150);
+    }
+  }
+})();
+
+// Wire sync pill click to reconnect smoothly if token expired
+$("sync-indicator").onclick = () => {
+  if (!state.accessToken && localStorage.getItem("ip_signed_in") === "1") {
+    launchGoogleSignIn("");
+  } else {
+    syncFromDrive();
+  }
+};

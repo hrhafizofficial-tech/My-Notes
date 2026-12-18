@@ -458,6 +458,57 @@ input, textarea, select {
   font-size: 13px;
 }
 .tool-btn:hover { background: var(--primary-soft); border-color: var(--primary); }
+.tool-btn.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+
+.wysiwyg-editor {
+  min-height: 290px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  outline: none;
+  font-size: 15px;
+  line-height: 1.6;
+  overflow-y: auto;
+}
+.wysiwyg-editor:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+.wysiwyg-editor:empty::before {
+  content: attr(data-placeholder);
+  color: var(--muted);
+}
+.wysiwyg-editor h1 { font-size: 21px; color: var(--primary); margin: 8px 0 4px; }
+.wysiwyg-editor h2 { font-size: 18px; margin: 7px 0 4px; }
+.wysiwyg-editor h3 { font-size: 16px; margin: 6px 0 3px; }
+.wysiwyg-editor p { margin: 4px 0; }
+.wysiwyg-editor ul, .wysiwyg-editor ol { margin: 4px 0 4px 20px; padding-left: 8px; }
+.wysiwyg-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0;
+}
+.wysiwyg-check input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+.wysiwyg-check.checked .wysiwyg-check-text {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+.wysiwyg-check-text {
+  flex: 1;
+  min-width: 24px;
+  outline: none;
+}
+.wysiwyg-table {
+  margin: 8px 0;
+}
 
 .rich-h1 { margin: 6px 0 2px; font-size: 19px; color: var(--primary); }
 .rich-h2 { margin: 5px 0 2px; font-size: 17px; }
