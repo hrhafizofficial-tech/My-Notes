@@ -31,16 +31,41 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Upload web/ bundle as downloadable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MyNotes-web-app
+          path: web
+
       - name: Setup GitHub Pages
+        id: pages
+        continue-on-error: true
         uses: actions/configure-pages@v5
         with:
           enablement: true
 
-      - name: Upload web/ artifact
+      - name: Upload web/ artifact for GitHub Pages
+        if: steps.pages.outcome == 'success'
         uses: actions/upload-pages-artifact@v3
         with:
           path: web
 
       - name: Deploy to GitHub Pages
         id: deployment
+        if: steps.pages.outcome == 'success'
         uses: actions/deploy-pages@v4
+
+      - name: Explain GitHub Pages requirement when skipped
+        if: steps.pages.outcome != 'success'
+        run: |
+          echo "::warning::GitHub Pages could not be enabled. On GitHub Free, GitHub Pages requires a Public repository (or Settings -> Pages -> Source: GitHub Actions). Your web/ files were saved in the MyNotes-web-app artifact, and the Android APK is built in the separate 'Build My Notes APK' workflow."
+          {
+            echo "### GitHub Pages Skipped"
+            echo ""
+            echo "GitHub Pages could not be enabled automatically (\`Resource not accessible by integration\`)."
+            echo ""
+            echo "- On **GitHub Free**, **GitHub Pages does not work on Private repositories**."
+            echo "- To publish the web app live: go to **Settings → General → Danger Zone → Change repository visibility → Make public**, then go to **Settings → Pages → Source → GitHub Actions** and re-run this workflow."
+            echo "- Your \`web/\` bundle is available now under **Artifacts → \`MyNotes-web-app\`**."
+            echo "- For the Android APK, open **Actions → Build My Notes APK** (left sidebar) → latest run → **Artifacts → \`MyNotes-debug-apk\`**."
+          } >> "$GITHUB_STEP_SUMMARY"
