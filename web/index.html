@@ -1,8 +1,8 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="bn">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>My Notes</title>
   <link rel="stylesheet" href="styles.css" />
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -17,53 +17,83 @@
   </div>
 
   <div id="offline-banner" class="offline-banner hidden">
-    <span>Internet disconnected. Web app is online-only.</span>
-    <button id="retry-online-btn" class="btn-secondary">Retry</button>
+    <span>ইন্টারনেট সংযোগ বিচ্ছিন্ন। ওয়েব ভার্সন অনলাইন নির্ভর।</span>
+    <button id="retry-online-btn" class="btn-secondary btn-sm">আবার চেষ্টা করুন</button>
   </div>
 
   <div id="auth-gate" class="auth-gate">
     <div class="auth-card">
-      <h1>My Notes</h1>
-      <p>Online-only PC companion for Google Drive sync, large/multi-file uploads, and encrypted backup management.</p>
+      <div class="auth-logo-row">
+        <span class="app-badge">📂</span>
+        <div>
+          <h1 style="margin:0">My Notes</h1>
+          <div class="muted-text" style="font-size:13px">Web Companion • Google Drive Sync</div>
+        </div>
+      </div>
+      <p style="margin:4px 0">নোট, নলেজ ভান্ডার, টাস্ক ম্যানেজমেন্ট ও ফাইল ভল্ট—সরাসরি আপনার Google Drive-এর সাথে সিঙ্ক থাকবে।</p>
       <label class="field-label" for="web-client-id-input">Google Web OAuth Client ID (Public)</label>
       <input id="web-client-id-input" type="text" value="180764377127-842dgc8r7nubv5fjj231gcrihm8qtf02.apps.googleusercontent.com" placeholder="xxxxx.apps.googleusercontent.com" />
-      <button id="google-signin-btn" class="btn-primary">Sign in with Google &amp; Authorize Drive (drive.file)</button>
-      <p class="hint">Authorized JavaScript origin for Google Cloud Console: <code id="current-origin-text"></code></p>
-      <p class="hint">No backend server or billing required. Files upload directly from your browser to Google Drive.</p>
+      <button id="google-signin-btn" class="btn-primary">Google দিয়ে সাইন-ইন ও Drive যুক্ত করুন</button>
+      <p class="hint">Authorized JavaScript origin: <code id="current-origin-text"></code></p>
+      <p class="hint">কোনো মধ্যবর্তী সার্ভার নেই—সব তথ্য ও ফাইল সরাসরি আপনার ব্রাউজার থেকে আপনার Google Drive-এ সংরক্ষিত হয়।</p>
     </div>
   </div>
 
   <div id="app-shell" class="app-shell hidden">
     <aside class="sidebar">
-      <div class="sidebar-brand">My Notes</div>
+      <div class="sidebar-brand">📂 My Notes</div>
       <nav class="sidebar-nav">
-        <button class="nav-btn active" data-route="home">Home</button>
-        <button class="nav-btn" data-route="knowledge">Knowledge</button>
-        <button class="nav-btn" data-route="tasks">Tasks</button>
-        <button class="nav-btn" data-route="settings">Settings</button>
+        <button class="nav-btn active" data-route="home">🏠 <span data-i18n="home">হোম</span></button>
+        <button class="nav-btn" data-route="knowledge">📚 <span data-i18n="knowledge">নলেজ</span></button>
+        <button class="nav-btn" data-route="tasks">☑️ <span data-i18n="tasks">টাস্ক</span></button>
+        <button class="nav-btn" data-route="settings">⚙️ <span data-i18n="settings">সেটিংস</span></button>
       </nav>
     </aside>
 
     <div class="main-column">
       <header class="topbar">
-        <h2 id="page-title">Home</h2>
+        <div class="topbar-left">
+          <h2 id="page-title">হোম</h2>
+        </div>
         <div class="topbar-controls">
-          <input id="global-search" type="search" placeholder="Search (Ctrl+K)..." />
-          <div id="sync-indicator" class="sync-pill">Synced</div>
-          <button id="notif-btn" class="btn-icon" title="Notifications">🔔 <span id="notif-count">0</span></button>
+          <input id="global-search" type="search" placeholder="নোট, টাস্ক, ফাইল খুঁজুন..." />
+          <button id="sync-indicator" class="sync-pill" type="button" title="Click to Sync">Synced</button>
+          <div class="notif-wrap">
+            <button id="notif-btn" class="btn-icon" type="button" title="Notifications">🔔 <span id="notif-count">0</span></button>
+            <div id="notif-dropdown" class="notif-dropdown hidden"></div>
+          </div>
           <div class="profile-menu-wrap">
-            <button id="profile-btn" class="btn-secondary">Profile</button>
+            <button id="profile-btn" class="btn-secondary btn-sm" type="button">👤</button>
             <div id="profile-dropdown" class="profile-dropdown hidden">
-              <div id="profile-name" class="profile-name"></div>
-              <div id="profile-email" class="profile-email"></div>
+              <div id="profile-name" class="profile-name" style="font-weight:700"></div>
+              <div id="profile-email" class="profile-email muted-text" style="font-size:12px;word-break:break-all"></div>
               <hr />
-              <button id="logout-btn" class="btn-danger">Logout</button>
+              <button id="logout-btn" class="btn-danger" style="width:100%">লগআউট</button>
             </div>
           </div>
         </div>
       </header>
 
       <main id="view-container" class="view-container"></main>
+
+      <nav class="bottom-nav" aria-label="Bottom Navigation">
+        <button class="nav-btn active" data-route="home">
+          <span class="nav-ico">🏠</span>
+          <span class="nav-lbl" data-i18n="home">হোম</span>
+        </button>
+        <button class="nav-btn" data-route="knowledge">
+          <span class="nav-ico">📚</span>
+          <span class="nav-lbl" data-i18n="knowledge">নলেজ</span>
+        </button>
+        <button class="nav-btn" data-route="tasks">
+          <span class="nav-ico">☑️</span>
+          <span class="nav-lbl" data-i18n="tasks">টাস্ক</span>
+        </button>
+        <button class="nav-btn" data-route="settings">
+          <span class="nav-ico">⚙️</span>
+          <span class="nav-lbl" data-i18n="settings">সেটিংস</span>
+        </button>
+      </nav>
     </div>
   </div>
 

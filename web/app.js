@@ -1,34 +1,81 @@
 import { WebDriveClient } from "./drive.js";
 import { decryptBackupPackage } from "./crypto.js";
+import {
+  STARTER_CATEGORIES,
+  CATEGORY_ICON_EMOJI,
+  THEME_PRESETS,
+  STRINGS,
+  colorLongToCss,
+  esc,
+  decodeBodyJson,
+  fromMarkup,
+  toMarkup,
+  toPlainPreview,
+  renderRichBlocksHtml
+} from "./richNote.js";
 
 const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file openid email profile";
-const LARGE_FILE_BYTES = 1024 * 1024 * 1024; // 1 GB
+const LARGE_FILE_BYTES = 1024 * 1024 * 1024;
+const LEGACY_WEB_CLIENT_ID = "1075120061914-2kbb4q249evi3rifjpgeibgk1a2918lt.apps.googleusercontent.com";
 
 const state = {
   accessToken: null,
   profile: { name: "", email: "" },
-  route: "home",
-  snapshot: { categories: [], tasks: [], notes: [], files: [], versionHistory: [], settings: {} },
-  manifest: null,
-  unsavedWork: false,
-  taskView: localStorage.getItem("ip_task_view") || "table",
+  route: "home", // home | knowledge | tasks | settings
   selectedCategoryId: null,
-  selectedTaskId: null
+  categoryTab: "notes", // notes | files
+  selectedTaskId: null,
+  taskFilter: "ALL", // ALL | NOT_STARTED | IN_PROGRESS | PENDING | COMPLETED
+  taskView: localStorage.getItem("ip_task_view") || "cards", // cards | table
+  editorContext: null, // { parentType, parentId, noteId }
+  editorUndo: [],
+  editorRedo: [],
+  snapshot: {
+    schemaVersion: 1,
+    revision: 1,
+    deviceId: localStorage.getItem("ip_web_device_id") || (() => {
+      const id = "web-" + crypto.randomUUID();
+      localStorage.setItem("ip_web_device_id", id);
+      return id;
+    })(),
+    updatedAt: 0,
+    categories: [],
+    tasks: [],
+    notes: [],
+    files: [],
+    versionHistory: [],
+    settings: {
+      themePreset: "OCEAN_BLUE",
+      customColorHex: 0xFF1565C0,
+      appearanceMode: "LIGHT",
+      iconStyle: "FILLED",
+      language: "BN",
+      updatedAt: 0
+    }
+  },
+  manifest: null,
+  driveQuota: { usage: 0, limit: 15 * 1024 * 1024 * 1024 },
+  unsavedWork: false
 };
 
 const drive = new WebDriveClient(() => state.accessToken);
 const $ = (id) => document.getElementById(id);
 
+function lang() {
+  return state.snapshot.settings?.language === "EN" ? "EN" : "BN";
+}
+function t(key) {
+  return (STRINGS[lang()] && STRINGS[lang()][key]) || STRINGS.BN[key] || key;
+}
+
 function setSyncPill(text) {
-  $("sync-indicator").textContent = text;
+  const pill = $("sync-indicator");
+  if (pill) pill.textContent = text;
 }
 
 function updateOnlineBanner() {
-  if (!navigator.onLine) {
-    $("offline-banner").classList.remove("hidden");
-  } else {
-    $("offline-banner").classList.add("hidden");
-  }
+  if (!navigator.onLine) $("offline-banner").classList.remove("hidden");
+  else $("offline-banner").classList.add("hidden");
 }
 
 window.addEventListener("online", updateOnlineBanner);
@@ -41,7 +88,6 @@ $("retry-online-btn").addEventListener("click", () => {
 const originHint = $("current-origin-text");
 if (originHint) originHint.textContent = window.location.origin;
 
-const LEGACY_WEB_CLIENT_ID = "1075120061914-2kbb4q249evi3rifjpgeibgk1a2918lt.apps.googleusercontent.com";
 const savedWebClientId = localStorage.getItem("ip_web_client_id");
 if (savedWebClientId && savedWebClientId !== LEGACY_WEB_CLIENT_ID && $("web-client-id-input")) {
   $("web-client-id-input").value = savedWebClientId;
@@ -52,12 +98,12 @@ if (savedWebClientId && savedWebClientId !== LEGACY_WEB_CLIENT_ID && $("web-clie
 $("google-signin-btn").addEventListener("click", () => {
   const clientId = $("web-client-id-input").value.trim();
   if (!clientId) {
-    alert("Enter your Google Web OAuth Client ID first.");
+    alert("Google Web OAuth Client ID দিন।");
     return;
   }
   localStorage.setItem("ip_web_client_id", clientId);
   if (!window.google?.accounts?.oauth2) {
-    alert("Google Identity Services script still loading or blocked offline.");
+    alert("Google Identity Services লোড হচ্ছে বা অফলাইন।");
     return;
   }
   const tokenClient = window.google.accounts.oauth2.initTokenClient({
@@ -65,7 +111,7 @@ $("google-signin-btn").addEventListener("click", () => {
     scope: DRIVE_SCOPE,
     callback: async (resp) => {
       if (resp.error || !resp.access_token) {
-        alert("OAuth consent failed: " + (resp.error || "Unknown"));
+        alert("OAuth login ব্যর্থ হয়েছে: " + (resp.error || "Unknown"));
         return;
       }
       state.accessToken = resp.access_token;
@@ -79,37 +125,58 @@ $("google-signin-btn").addEventListener("click", () => {
 });
 
 async function fetchUserProfile() {
-  const res = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
-    headers: { Authorization: `Bearer ${state.accessToken}` }
-  });
-  if (res.ok) {
-    const info = await res.json();
-    state.profile = { name: info.name || "Google User", email: info.email || "" };
-    $("profile-name").textContent = state.profile.name;
-    $("profile-email").textContent = state.profile.email;
-  }
+  try {
+    const res = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
+      headers: { Authorization: `Bearer ${state.accessToken}` }
+    });
+    if (res.ok) {
+      const info = await res.json();
+      state.profile = { name: info.name || "Google User", email: info.email || "" };
+      $("profile-name").textContent = state.profile.name;
+      $("profile-email").textContent = state.profile.email;
+    }
+  } catch (_) {}
 }
 
-$("profile-btn").addEventListener("click", () => {
+$("profile-btn").addEventListener("click", (e) => {
+  e.stopPropagation();
+  $("notif-dropdown").classList.add("hidden");
   $("profile-dropdown").classList.toggle("hidden");
 });
 
+$("notif-btn").addEventListener("click", (e) => {
+  e.stopPropagation();
+  $("profile-dropdown").classList.add("hidden");
+  renderNotificationsPopover();
+  $("notif-dropdown").classList.toggle("hidden");
+});
+
+document.addEventListener("click", () => {
+  $("profile-dropdown").classList.add("hidden");
+  $("notif-dropdown").classList.add("hidden");
+});
+
 $("logout-btn").addEventListener("click", () => {
-  if (state.unsavedWork && !confirm("You have unsaved changes. Logout anyway?")) return;
+  if (state.unsavedWork && !confirm("কিছু পরিবর্তন সেভ হয়নি। লগআউট করবেন?")) return;
   state.accessToken = null;
   $("app-shell").classList.add("hidden");
   $("auth-gate").classList.remove("hidden");
 });
 
-document.querySelectorAll(".nav-btn").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    document.querySelectorAll(".nav-btn").forEach((b) => b.classList.remove("active"));
-    btn.classList.add("active");
-    state.route = btn.dataset.route;
-    state.selectedCategoryId = null;
-    state.selectedTaskId = null;
-    render();
+function setRoute(route, opts = {}) {
+  state.route = route;
+  state.selectedCategoryId = opts.categoryId ?? null;
+  state.selectedTaskId = opts.taskId ?? null;
+  state.editorContext = opts.editorContext ?? null;
+  if (opts.taskFilter) state.taskFilter = opts.taskFilter;
+  document.querySelectorAll(".nav-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.route === route);
   });
+  render();
+}
+
+document.querySelectorAll(".nav-btn").forEach((btn) => {
+  btn.addEventListener("click", () => setRoute(btn.dataset.route));
 });
 
 $("sync-indicator").addEventListener("click", () => syncFromDrive());
@@ -122,42 +189,109 @@ document.addEventListener("keydown", (e) => {
     $("global-search").focus();
   } else if (mod && e.key.toLowerCase() === "s") {
     e.preventDefault();
-    if (state.accessToken) pushSnapshotToDrive();
+    if (state.editorContext) {
+      saveCurrentEditorNote(true);
+    } else if (state.accessToken) {
+      pushSnapshotToDrive();
+    }
+  } else if (e.key === "Escape") {
+    closeModal();
   }
 });
+
+function seedStarterCategoriesIfEmpty() {
+  const existing = (state.snapshot.categories || []).filter((c) => !c.deletedAt);
+  if (existing.length > 0) return false;
+  const now = Date.now();
+  let num = 1;
+  state.snapshot.categories = STARTER_CATEGORIES.map((seed) => ({
+    id: crypto.randomUUID(),
+    number: num++,
+    name: seed.name,
+    description: "",
+    iconName: seed.iconName,
+    colorHex: seed.colorHex,
+    driveFolderId: null,
+    createdAt: now,
+    updatedAt: now,
+    deletedAt: null,
+    version: 1,
+    syncState: "SYNCED",
+    checksum: ""
+  }));
+  return true;
+}
 
 async function syncFromDrive() {
   if (!navigator.onLine) {
     updateOnlineBanner();
-    setSyncPill("Sync Failed • Retry");
+    setSyncPill("Offline");
     return;
   }
   setSyncPill("Syncing...");
   try {
     const folders = await drive.ensureFolders();
     const sharedMeta = await drive.findFile("shared_data.json", folders.sharedDataId);
+    let seededNew = false;
     if (sharedMeta) {
-      state.snapshot = await drive.downloadJson(sharedMeta.id);
+      const remote = await drive.downloadJson(sharedMeta.id);
+      if (remote && typeof remote === "object") {
+        state.snapshot = {
+          ...state.snapshot,
+          ...remote,
+          categories: remote.categories || [],
+          tasks: remote.tasks || [],
+          notes: remote.notes || [],
+          files: remote.files || [],
+          versionHistory: remote.versionHistory || [],
+          settings: { ...state.snapshot.settings, ...(remote.settings || {}) }
+        };
+      }
+    } else {
+      seededNew = seedStarterCategoriesIfEmpty();
     }
+
     const manifestMeta = await drive.findFile("drive_manifest.json", folders.manifestsId);
     if (manifestMeta) {
       state.manifest = await drive.downloadJson(manifestMeta.id);
     }
+
+    try {
+      const aboutRes = await drive.authFetch("https://www.googleapis.com/drive/v3/about?fields=storageQuota");
+      const about = await aboutRes.json();
+      if (about.storageQuota) {
+        state.driveQuota = {
+          usage: Number(about.storageQuota.usage || 0),
+          limit: Number(about.storageQuota.limit || 15 * 1024 * 1024 * 1024)
+        };
+      }
+    } catch (_) {}
+
+    if (seededNew) {
+      await pushSnapshotToDrive();
+    }
+
     applySyncedTheme();
-    setSyncPill("Synced");
+    updateNavTranslations();
+    setSyncPill("Synced ✓");
     render();
   } catch (err) {
-    setSyncPill("Sync Failed • Retry");
-    console.warn("Drive sync failed:", err.message);
+    if (err.message === "AUTH_REQUIRED") {
+      setSyncPill("Re-login");
+      alert("Google সেশন মেয়াদ শেষ হয়েছে। অনুগ্রহ করে আবার সাইন-ইন করুন।");
+    } else {
+      setSyncPill("Retry Sync");
+      console.warn("Drive sync failed:", err.message);
+    }
   }
 }
 
 async function pushSnapshotToDrive() {
   if (!navigator.onLine) {
-    alert("Internet disconnected. Online-only web app cannot save offline.");
+    alert("ইন্টারনেট সংযোগ নেই।");
     return;
   }
-  setSyncPill("Syncing...");
+  setSyncPill("Saving...");
   try {
     const folders = await drive.ensureFolders();
     const sharedMeta = await drive.findFile("shared_data.json", folders.sharedDataId);
@@ -165,29 +299,132 @@ async function pushSnapshotToDrive() {
     state.snapshot.revision = (state.snapshot.revision || 0) + 1;
     await drive.uploadJson("shared_data.json", folders.sharedDataId, state.snapshot, sharedMeta?.id || null);
     state.unsavedWork = false;
-    setSyncPill("Synced");
+    setSyncPill("Synced ✓");
   } catch (err) {
-    setSyncPill("Sync Failed • Retry");
-    alert("Save failed: " + err.message);
+    setSyncPill("Save Failed");
+    console.warn("Save failed:", err.message);
   }
 }
 
 function applySyncedTheme() {
   const s = state.snapshot.settings || {};
-  const map = {
-    OCEAN_BLUE: "#1565c0",
-    EMERALD_GREEN: "#0e7c5b",
-    SUNSET_ORANGE: "#d95b16",
-    ROYAL_PURPLE: "#6b3fa0",
-    MIDNIGHT_NAVY: "#142b4f",
-    TEAL: "#00796b",
-    ROSE_PINK: "#c2185b",
-    MINT_GREEN: "#2e8b57"
-  };
-  const color = map[s.themePreset] || "#1565c0";
+  const found = THEME_PRESETS.find((p) => p.key === s.themePreset);
+  const color = found ? found.hex : "#1565c0";
   document.documentElement.style.setProperty("--primary", color);
-  if (s.appearanceMode === "DARK") document.body.classList.add("dark");
-  else if (s.appearanceMode === "LIGHT") document.body.classList.remove("dark");
+  const dark =
+    s.appearanceMode === "DARK" ||
+    (s.appearanceMode === "SYSTEM" && window.matchMedia?.("(prefers-color-scheme: dark)").matches);
+  document.body.classList.toggle("dark", Boolean(dark));
+}
+
+function updateNavTranslations() {
+  document.querySelectorAll("[data-i18n]").forEach((el) => {
+    el.textContent = t(el.dataset.i18n);
+  });
+  const search = $("global-search");
+  if (search) search.placeholder = t("searchPlaceholder");
+}
+
+function formatDate(ts) {
+  if (!ts) return "-";
+  return new Date(ts).toLocaleDateString(lang() === "BN" ? "bn-BD" : "en-US", {
+    day: "numeric",
+    month: "short",
+    year: "numeric"
+  });
+}
+
+function formatRelative(ts) {
+  if (!ts) return "";
+  const diff = Math.max(0, Date.now() - ts);
+  const mins = Math.floor(diff / 60000);
+  if (mins < 1) return lang() === "BN" ? "এইমাত্র" : "Just now";
+  if (mins < 60) return `${mins} min ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs} hr ago`;
+  return formatDate(ts);
+}
+
+function formatBytes(bytes) {
+  const n = Number(bytes || 0);
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+function statusLabel(status) {
+  switch (status) {
+    case "IN_PROGRESS":
+      return t("inProgress");
+    case "PENDING":
+      return t("pending");
+    case "COMPLETED":
+      return t("completed");
+    default:
+      return t("notStarted");
+  }
+}
+
+function getActiveData() {
+  return {
+    cats: (state.snapshot.categories || []).filter((c) => !c.deletedAt).sort((a, b) => (a.number || 0) - (b.number || 0)),
+    tasks: (state.snapshot.tasks || []).filter((x) => !x.deletedAt).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)),
+    notes: (state.snapshot.notes || []).filter((n) => !n.deletedAt).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)),
+    files: (state.snapshot.files || []).filter((f) => !f.deletedAt).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+  };
+}
+
+function updateNotifCount() {
+  const { tasks } = getActiveData();
+  const now = Date.now();
+  const soon = now + 7 * 24 * 3600 * 1000;
+  const alerts = tasks.filter((x) => x.status !== "COMPLETED" && x.deadline && x.deadline <= soon);
+  const el = $("notif-count");
+  if (el) el.textContent = String(alerts.length);
+  return alerts;
+}
+
+function renderNotificationsPopover() {
+  const alerts = updateNotifCount();
+  const box = $("notif-dropdown");
+  if (!alerts.length) {
+    box.innerHTML = `<div class="muted-text" style="font-size:13px">কোনো আসন্ন বা ওভারডিউ টাস্ক রিমাইন্ডার নেই।</div>`;
+    return;
+  }
+  box.innerHTML = `
+    <div style="font-weight:700;margin-bottom:8px">টাস্ক সতর্কতা (${alerts.length})</div>
+    <div class="list-stack">
+      ${alerts.slice(0, 8).map((x) => {
+        const isOver = x.deadline < Date.now();
+        return `<div class="card notif-item" data-task="${esc(x.id)}" style="padding:8px 10px;cursor:pointer">
+          <div style="font-weight:600;font-size:13px">${isOver ? "⚠️" : "📅"} ${esc(x.title)}</div>
+          <div class="muted-text" style="font-size:11px">Deadline: ${formatDate(x.deadline)}</div>
+        </div>`;
+      }).join("")}
+    </div>
+  `;
+  box.querySelectorAll(".notif-item").forEach((el) => {
+    el.onclick = () => {
+      box.classList.add("hidden");
+      setRoute("tasks", { taskId: el.dataset.task });
+    };
+  });
+}
+
+function openModal(html) {
+  const root = $("modal-root");
+  root.innerHTML = `<div class="modal-card">${html}</div>`;
+  root.classList.remove("hidden");
+  root.onclick = (e) => {
+    if (e.target === root) closeModal();
+  };
+}
+
+function closeModal() {
+  const root = $("modal-root");
+  root.classList.add("hidden");
+  root.innerHTML = "";
 }
 
 function buildStorageName(parentNum, parentName, base, serial, ext) {
@@ -199,186 +436,1095 @@ function buildStorageName(parentNum, parentName, base, serial, ext) {
 }
 
 async function handlePcUpload(fileList, parentType, parentId, parentNumber, parentName) {
-  const files = Array.from(fileList);
+  const files = Array.from(fileList || []);
   if (!files.length) return;
   const large = files.filter((f) => f.size > LARGE_FILE_BYTES);
   if (large.length > 0) {
     const details = large.map((f) => `- ${f.name} (${(f.size / 1e9).toFixed(2)} GB)`).join("\n");
-    const ok = confirm(`Large file confirmation (> 1 GB):\nTotal selected: ${files.length}\n\n${details}\n\nUpload directly to Google Drive?`);
-    if (!ok) return;
+    if (!confirm(`বড় ফাইল আপলোড (> 1 GB):\n${details}\n\nGoogle Drive-এ আপলোড করবেন?`)) return;
   }
 
-  setSyncPill("Syncing...");
-  const folders = await drive.ensureFolders();
-  for (const file of files) {
-    const ext = file.name.includes(".") ? file.name.split(".").pop() : "";
-    const base = file.name.replace(/\.[^/.]+$/, "");
-    const serial = (state.snapshot.files || []).filter((x) => x.parentId === parentId && x.userBaseName === base).length + 1;
-    const storageName = buildStorageName(parentNumber, parentName, base, serial, ext);
-    const uploaded = await drive.resumableUpload(file, storageName, folders.filesId, (p) => {
-      setSyncPill(`Uploading ${Math.round(p * 100)}%`);
-    });
-    if (uploaded) {
-      state.snapshot.files = state.snapshot.files || [];
-      state.snapshot.files.push({
+  setSyncPill("Uploading...");
+  try {
+    const folders = await drive.ensureFolders();
+    for (const file of files) {
+      const ext = file.name.includes(".") ? file.name.split(".").pop() : "";
+      const base = file.name.replace(/\.[^/.]+$/, "");
+      const serial = (state.snapshot.files || []).filter((x) => x.parentId === parentId && x.userBaseName === base).length + 1;
+      const storageName = buildStorageName(parentNumber, parentName, base, serial, ext);
+      const uploaded = await drive.resumableUpload(file, storageName, folders.filesId, (p) => {
+        setSyncPill(`Uploading ${Math.round(p * 100)}%`);
+      });
+      if (uploaded) {
+        state.snapshot.files = state.snapshot.files || [];
+        state.snapshot.files.push({
+          id: crypto.randomUUID(),
+          parentType,
+          parentId,
+          parentNumber,
+          parentName,
+          userBaseName: base,
+          serialNumber: serial,
+          originalFilename: file.name,
+          displayName: file.name,
+          storageName,
+          description: "",
+          extension: ext,
+          mimeType: file.type || "application/octet-stream",
+          sizeBytes: file.size,
+          driveFileId: uploaded.id,
+          driveParentId: folders.filesId,
+          storageStatus: "CLOUD_ONLY",
+          uploadStatus: "SYNCED",
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+          deletedAt: null,
+          version: 1,
+          sha256Hash: ""
+        });
+      }
+    }
+    await pushSnapshotToDrive();
+    render();
+  } catch (err) {
+    setSyncPill("Upload Failed");
+    alert("আপলোড ব্যর্থ: " + err.message);
+  }
+}
+
+// --- CRUD Modals ---
+function showCategoryModal(existing = null) {
+  openModal(`
+    <h3 style="margin:0">${existing ? "ক্যাটাগরি এডিট" : t("newCategory")}</h3>
+    <label class="field-label">নাম *</label>
+    <input id="m-cat-name" type="text" value="${esc(existing?.name || "")}" placeholder="যেমন: মামলা / তদন্ত / বই" />
+    <label class="field-label">বিবরণ</label>
+    <textarea id="m-cat-desc" rows="2" placeholder="সংক্ষিপ্ত বিবরণ...">${esc(existing?.description || "")}</textarea>
+    <label class="field-label">আইকন</label>
+    <select id="m-cat-icon">
+      ${Object.entries(CATEGORY_ICON_EMOJI).map(([k, em]) => `<option value="${k}" ${(existing?.iconName || "Folder") === k ? "selected" : ""}>${em} ${k}</option>`).join("")}
+    </select>
+    <label class="field-label">রং</label>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      ${[0xFF1565C0, 0xFFC62828, 0xFF0E7C5B, 0xFFD95B16, 0xFF6B3FA0, 0xFF00796B, 0xFFAD1457, 0xFF455A64].map((hex) => `
+        <button type="button" class="chip-btn m-color-opt" data-hex="${hex}" style="background:${colorLongToCss(hex)};color:#fff;border:2px solid ${(existing?.colorHex || 0xFF1565C0) == hex ? "#000" : "transparent"}">●</button>
+      `).join("")}
+    </div>
+    <input id="m-cat-color" type="hidden" value="${existing?.colorHex || 0xFF1565C0}" />
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px">
+      <button id="m-cancel" class="btn-secondary">${t("cancel")}</button>
+      <button id="m-save" class="btn-primary">${t("save")}</button>
+    </div>
+  `);
+
+  document.querySelectorAll(".m-color-opt").forEach((b) => {
+    b.onclick = () => {
+      $("m-cat-color").value = b.dataset.hex;
+      document.querySelectorAll(".m-color-opt").forEach((x) => (x.style.borderColor = "transparent"));
+      b.style.borderColor = "#000";
+    };
+  });
+  $("m-cancel").onclick = closeModal;
+  $("m-save").onclick = async () => {
+    const name = $("m-cat-name").value.trim();
+    if (!name) return alert("ক্যাটাগরির নাম লিখুন।");
+    const desc = $("m-cat-desc").value.trim();
+    const iconName = $("m-cat-icon").value;
+    const colorHex = Number($("m-cat-color").value);
+    const now = Date.now();
+    state.snapshot.categories = state.snapshot.categories || [];
+    if (existing) {
+      Object.assign(existing, { name, description: desc, iconName, colorHex, updatedAt: now, version: (existing.version || 1) + 1 });
+    } else {
+      const maxNum = state.snapshot.categories.reduce((m, c) => Math.max(m, c.number || 0), 0);
+      state.snapshot.categories.push({
         id: crypto.randomUUID(),
-        parentType,
-        parentId,
-        parentNumber,
-        parentName,
-        userBaseName: base,
-        serialNumber: serial,
-        originalFilename: file.name,
-        displayName: file.name,
-        storageName,
-        description: "",
-        extension: ext,
-        mimeType: file.type || "application/octet-stream",
-        sizeBytes: file.size,
-        driveFileId: uploaded.id,
-        driveParentId: folders.filesId,
-        storageStatus: "CLOUD_ONLY",
-        uploadStatus: "SYNCED",
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-        version: 1
+        number: maxNum + 1,
+        name,
+        description: desc,
+        iconName,
+        colorHex,
+        driveFolderId: null,
+        createdAt: now,
+        updatedAt: now,
+        deletedAt: null,
+        version: 1,
+        syncState: "SYNCED",
+        checksum: ""
       });
     }
-  }
-  await pushSnapshotToDrive();
+    closeModal();
+    render();
+    await pushSnapshotToDrive();
+  };
+}
+
+function showTaskModal(existing = null, defaultCatId = null) {
+  const { cats } = getActiveData();
+  const toDateInput = (ts) => (ts ? new Date(ts).toISOString().slice(0, 10) : "");
+  const todayStr = new Date().toISOString().slice(0, 10);
+
+  openModal(`
+    <h3 style="margin:0">${existing ? "টাস্ক এডিট" : t("newTask")}</h3>
+    <label class="field-label">টাস্কের শিরোনাম *</label>
+    <input id="m-task-title" type="text" value="${esc(existing?.title || "")}" placeholder="যেমন: আদালতে শুনানি" />
+    <label class="field-label">শুরুর তারিখ *</label>
+    <input id="m-task-start" type="date" value="${toDateInput(existing?.startDate) || todayStr}" />
+    <label class="field-label">বিস্তারিত বিবরণ (ঐচ্ছিক)</label>
+    <textarea id="m-task-desc" rows="3" placeholder="কাজের বিবরণ...">${esc(existing?.description || "")}</textarea>
+    <label class="field-label">ডেডলাইন (ঐচ্ছিক)</label>
+    <input id="m-task-deadline" type="date" value="${toDateInput(existing?.deadline)}" />
+    <label class="field-label">নলেজ ভান্ডার ক্যাটাগরি</label>
+    <select id="m-task-cat">
+      <option value="">কোনো ক্যাটাগরি নেই</option>
+      ${cats.map((c) => `<option value="${esc(c.id)}" ${(existing?.categoryId || defaultCatId || "") === c.id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}
+    </select>
+    <label class="field-label">স্ট্যাটাস</label>
+    <select id="m-task-status">
+      <option value="NOT_STARTED" ${(existing?.status || "NOT_STARTED") === "NOT_STARTED" ? "selected" : ""}>${t("notStarted")}</option>
+      <option value="IN_PROGRESS" ${existing?.status === "IN_PROGRESS" ? "selected" : ""}>${t("inProgress")}</option>
+      <option value="PENDING" ${existing?.status === "PENDING" ? "selected" : ""}>${t("pending")}</option>
+      <option value="COMPLETED" ${existing?.status === "COMPLETED" ? "selected" : ""}>${t("completed")}</option>
+    </select>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px">
+      <button id="m-cancel" class="btn-secondary">${t("cancel")}</button>
+      <button id="m-save" class="btn-primary">${t("save")}</button>
+    </div>
+  `);
+
+  $("m-cancel").onclick = closeModal;
+  $("m-save").onclick = async () => {
+    const title = $("m-task-title").value.trim();
+    if (!title) return alert("টাস্কের শিরোনাম লিখুন।");
+    const startStr = $("m-task-start").value || todayStr;
+    const deadlineStr = $("m-task-deadline").value;
+    const startDate = new Date(startStr + "T09:00:00").getTime();
+    const deadline = deadlineStr ? new Date(deadlineStr + "T18:00:00").getTime() : null;
+    const description = $("m-task-desc").value.trim();
+    const categoryId = $("m-task-cat").value || null;
+    const status = $("m-task-status").value;
+    const now = Date.now();
+
+    state.snapshot.tasks = state.snapshot.tasks || [];
+    if (existing) {
+      Object.assign(existing, {
+        title,
+        description,
+        startDate,
+        deadline,
+        categoryId,
+        status,
+        updatedAt: now,
+        version: (existing.version || 1) + 1
+      });
+    } else {
+      state.snapshot.tasks.push({
+        id: crypto.randomUUID(),
+        title,
+        description,
+        startDate,
+        deadline,
+        categoryId,
+        status,
+        reminderEnabled: false,
+        reminderAt: null,
+        createdAt: now,
+        updatedAt: now,
+        deletedAt: null,
+        version: 1,
+        syncState: "SYNCED",
+        checksum: ""
+      });
+    }
+    closeModal();
+    render();
+    await pushSnapshotToDrive();
+  };
+}
+
+// --- Rich Note Editor ---
+function openNoteEditor(parentType, parentId, noteId = null) {
+  state.editorUndo = [];
+  state.editorRedo = [];
+  state.editorContext = { parentType, parentId, noteId };
   render();
 }
 
-function render() {
-  const container = $("view-container");
-  const query = $("global-search").value.trim().toLowerCase();
-  const cats = (state.snapshot.categories || []).filter((c) => !c.deletedAt);
-  const tasks = (state.snapshot.tasks || []).filter((t) => !t.deletedAt);
-  const notes = (state.snapshot.notes || []).filter((n) => !n.deletedAt);
-  const files = (state.snapshot.files || []).filter((f) => !f.deletedAt);
+function renderNoteEditorScreen() {
+  const ctx = state.editorContext;
+  const { notes } = getActiveData();
+  const existing = ctx.noteId ? notes.find((n) => n.id === ctx.noteId) : null;
+  const initialMarkup = existing ? toMarkup(decodeBodyJson(existing.bodyJson)) : "";
+  $("page-title").textContent = existing ? "নোট এডিট" : "নতুন নোট";
 
-  if (state.route === "home") {
-    $("page-title").textContent = "Home";
-    const completed = tasks.filter((t) => t.status === "COMPLETED").length;
-    const inProg = tasks.filter((t) => t.status === "IN_PROGRESS").length;
-    const pending = tasks.filter((t) => t.status === "PENDING").length;
-    const overdue = tasks.filter((t) => t.deadline && t.deadline < Date.now() && t.status !== "COMPLETED").length;
-    container.innerHTML = `
-      <div class="grid-cards" style="margin-bottom:16px">
-        <div class="card"><h3>Knowledge Base</h3><p>${cats.length} Categories • ${notes.length} Notes</p></div>
-        <div class="card"><h3>Task Management</h3><p>${tasks.length} Tasks</p></div>
+  const container = $("view-container");
+  container.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap">
+      <button id="ed-back" class="btn-secondary">${t("back")}</button>
+      <div style="display:flex;gap:8px;align-items:center">
+        <span id="ed-status" class="muted-text" style="font-size:12px">লোকাল প্রস্তুত</span>
+        <button id="ed-save" class="btn-primary">${t("saveNow")}</button>
       </div>
-      <h3>Task Overview</h3>
-      <div class="grid-cards">
-        <div class="card stat-card"><span class="stat-icon">📋</span><div class="stat-num">${tasks.length}</div><div>Total</div></div>
-        <div class="card stat-card"><span class="stat-icon">🔄</span><div class="stat-num">${inProg}</div><div>In Progress</div></div>
-        <div class="card stat-card"><span class="stat-icon">✅</span><div class="stat-num">${completed}</div><div>Completed</div></div>
-        <div class="card stat-card"><span class="stat-icon">⏳</span><div class="stat-num">${pending}</div><div>Pending</div></div>
-        <div class="card stat-card"><span class="stat-icon">⚠️</span><div class="stat-num">${overdue}</div><div>Overdue</div></div>
+    </div>
+
+    <div class="editor-card">
+      <label class="field-label">নোটের শিরোনাম</label>
+      <input id="ed-title" type="text" value="${esc(existing?.title || "")}" placeholder="শিরোনাম লিখুন..." style="font-size:16px;font-weight:700" />
+
+      <div class="editor-toolbar" role="toolbar" aria-label="Note Formatting Tools">
+        <button type="button" class="tool-btn" data-act="undo" title="Undo">↩️</button>
+        <button type="button" class="tool-btn" data-act="redo" title="Redo">↪️</button>
+        <button type="button" class="tool-btn" data-act="h1">H1</button>
+        <button type="button" class="tool-btn" data-act="h2">H2</button>
+        <button type="button" class="tool-btn" data-act="h3">H3</button>
+        <button type="button" class="tool-btn" data-act="bold"><b>B</b></button>
+        <button type="button" class="tool-btn" data-act="italic"><i>I</i></button>
+        <button type="button" class="tool-btn" data-act="underline"><u>U</u></button>
+        <button type="button" class="tool-btn" data-act="bullet">• তালিকা</button>
+        <button type="button" class="tool-btn" data-act="numbered">1. তালিকা</button>
+        <button type="button" class="tool-btn" data-act="checkbox">☑️ চেকলিস্ট</button>
+        <button type="button" class="tool-btn" data-act="table">📊 টেবিল</button>
+        <button type="button" class="tool-btn" data-act="link">🔗 লিংক</button>
+      </div>
+
+      <textarea id="ed-body" rows="14" placeholder="এখানে নোট লিখুন... (# হেডার, - বুলেট, 1. লিস্ট, - [ ] চেকলিস্ট)">${esc(initialMarkup)}</textarea>
+    </div>
+  `;
+
+  const bodyEl = $("ed-body");
+
+  function pushUndo() {
+    state.editorUndo.push(bodyEl.value);
+    if (state.editorUndo.length > 40) state.editorUndo.shift();
+    state.editorRedo = [];
+    state.unsavedWork = true;
+    $("ed-status").textContent = "অসংরক্ষিত পরিবর্তন...";
+  }
+
+  function applyLinePrefix(prefix) {
+    pushUndo();
+    const val = bodyEl.value;
+    const pos = bodyEl.selectionStart;
+    const lineStart = val.lastIndexOf("\n", pos - 1) + 1;
+    let lineEnd = val.indexOf("\n", pos);
+    if (lineEnd === -1) lineEnd = val.length;
+    const line = val.slice(lineStart, lineEnd);
+
+    let stripped = line.replace(/^(#{1,3}\s+|- \[[ xX]\]\s+|- |\d+\.\s+)/, "");
+    const nextLine = line.startsWith(prefix) ? stripped : prefix + stripped;
+    bodyEl.value = val.slice(0, lineStart) + nextLine + val.slice(lineEnd);
+    const newCursor = lineStart + nextLine.length;
+    bodyEl.focus();
+    bodyEl.setSelectionRange(newCursor, newCursor);
+  }
+
+  function wrapSelection(left, right, fallbackText) {
+    pushUndo();
+    const val = bodyEl.value;
+    const start = bodyEl.selectionStart;
+    const end = bodyEl.selectionEnd;
+    const selected = val.slice(start, end) || fallbackText;
+    const replacement = `${left}${selected}${right}`;
+    bodyEl.value = val.slice(0, start) + replacement + val.slice(end);
+    bodyEl.focus();
+    bodyEl.setSelectionRange(start + left.length, start + left.length + selected.length);
+  }
+
+  // Standard software smart-Enter behavior for Bullet, Numbered, and Checklist!
+  bodyEl.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || e.shiftKey) return;
+    const val = bodyEl.value;
+    const start = bodyEl.selectionStart;
+    const end = bodyEl.selectionEnd;
+    if (start !== end) return;
+    const lineStart = val.lastIndexOf("\n", start - 1) + 1;
+    const line = val.slice(lineStart, start);
+
+    const numMatch = line.match(/^(\d+)\.\s+(.*)$/);
+    const checkMatch = line.match(/^- \[[ xX]\]\s+(.*)$/);
+    const bulletMatch = line.match(/^- (.*)$/);
+
+    if (!numMatch && !checkMatch && !bulletMatch) return;
+    e.preventDefault();
+    pushUndo();
+
+    if (numMatch && numMatch[2].trim() === "") {
+      bodyEl.value = val.slice(0, lineStart) + "\n" + val.slice(start);
+      bodyEl.setSelectionRange(lineStart + 1, lineStart + 1);
+      return;
+    }
+    if (checkMatch && checkMatch[1].trim() === "") {
+      bodyEl.value = val.slice(0, lineStart) + "\n" + val.slice(start);
+      bodyEl.setSelectionRange(lineStart + 1, lineStart + 1);
+      return;
+    }
+    if (bulletMatch && bulletMatch[1].trim() === "") {
+      bodyEl.value = val.slice(0, lineStart) + "\n" + val.slice(start);
+      bodyEl.setSelectionRange(lineStart + 1, lineStart + 1);
+      return;
+    }
+
+    let insert = "\n";
+    if (numMatch) insert = `\n${Number(numMatch[1]) + 1}. `;
+    else if (checkMatch) insert = "\n- [ ] ";
+    else if (bulletMatch) insert = "\n- ";
+
+    bodyEl.value = val.slice(0, start) + insert + val.slice(end);
+    const nextPos = start + insert.length;
+    bodyEl.setSelectionRange(nextPos, nextPos);
+  });
+
+  bodyEl.addEventListener("input", () => {
+    state.unsavedWork = true;
+    $("ed-status").textContent = "অসংরক্ষিত পরিবর্তন...";
+  });
+
+  container.querySelectorAll(".tool-btn").forEach((btn) => {
+    btn.onclick = () => {
+      const act = btn.dataset.act;
+      if (act === "undo") {
+        if (state.editorUndo.length) {
+          state.editorRedo.push(bodyEl.value);
+          bodyEl.value = state.editorUndo.pop();
+        }
+      } else if (act === "redo") {
+        if (state.editorRedo.length) {
+          state.editorUndo.push(bodyEl.value);
+          bodyEl.value = state.editorRedo.pop();
+        }
+      } else if (act === "h1") applyLinePrefix("# ");
+      else if (act === "h2") applyLinePrefix("## ");
+      else if (act === "h3") applyLinePrefix("### ");
+      else if (act === "bold") wrapSelection("**", "**", "বোল্ড লেখা");
+      else if (act === "italic") wrapSelection("_", "_", "ইটালিক লেখা");
+      else if (act === "underline") wrapSelection("__", "__", "আন্ডারলাইন লেখা");
+      else if (act === "bullet") applyLinePrefix("- ");
+      else if (act === "numbered") {
+        const val = bodyEl.value;
+        const pos = bodyEl.selectionStart;
+        const prevLines = val.slice(0, val.lastIndexOf("\n", pos - 1) + 1).trimEnd().split("\n");
+        const prevMatch = (prevLines[prevLines.length - 1] || "").match(/^(\d+)\.\s+/);
+        applyLinePrefix(`${prevMatch ? Number(prevMatch[1]) + 1 : 1}. `);
+      } else if (act === "checkbox") applyLinePrefix("- [ ] ");
+      else if (act === "table") {
+        pushUndo();
+        const pos = bodyEl.selectionStart;
+        const tbl = `\n| শিরোনাম ১ | শিরোনাম ২ |\n| --- | --- |\n| তথ্য ১ | তথ্য ২ |\n`;
+        bodyEl.value = bodyEl.value.slice(0, pos) + tbl + bodyEl.value.slice(pos);
+      } else if (act === "link") {
+        const label = prompt("লিংকের লেখা:", "Reference") || "Link";
+        const url = prompt("URL লিখুন:", "https://");
+        if (url && /^https?:\/\//i.test(url)) {
+          pushUndo();
+          const pos = bodyEl.selectionStart;
+          bodyEl.value = bodyEl.value.slice(0, pos) + `[${label}](${url})` + bodyEl.value.slice(pos);
+        }
+      }
+    };
+  });
+
+  $("ed-back").onclick = () => {
+    state.editorContext = null;
+    render();
+  };
+  $("ed-save").onclick = () => saveCurrentEditorNote(true);
+}
+
+async function saveCurrentEditorNote(closeAfter = true) {
+  const ctx = state.editorContext;
+  if (!ctx) return;
+  const title = $("ed-title")?.value.trim() || "শিরোনামহীন নোট";
+  const raw = $("ed-body")?.value || "";
+  const doc = fromMarkup(raw);
+  const bodyJson = JSON.stringify(doc);
+  const plainTextPreview = toPlainPreview(doc);
+  const now = Date.now();
+
+  state.snapshot.notes = state.snapshot.notes || [];
+  const existing = ctx.noteId ? state.snapshot.notes.find((n) => n.id === ctx.noteId) : null;
+  if (existing) {
+    Object.assign(existing, {
+      title,
+      bodyJson,
+      plainTextPreview,
+      updatedAt: now,
+      version: (existing.version || 1) + 1
+    });
+  } else {
+    const newId = crypto.randomUUID();
+    state.snapshot.notes.push({
+      id: newId,
+      parentType: ctx.parentType,
+      parentId: ctx.parentId,
+      title,
+      bodyJson,
+      plainTextPreview,
+      createdAt: now,
+      updatedAt: now,
+      deletedAt: null,
+      version: 1,
+      syncState: "SYNCED",
+      localSaveState: "SAVED",
+      checksum: ""
+    });
+    ctx.noteId = newId;
+  }
+  state.unsavedWork = false;
+  if (closeAfter) {
+    state.editorContext = null;
+    render();
+  } else if ($("ed-status")) {
+    $("ed-status").textContent = "Saved ✓";
+  }
+  await pushSnapshotToDrive();
+}
+
+function attachNoteCheckboxHandlers(scopeEl) {
+  scopeEl.querySelectorAll(".note-cb-toggle").forEach((cb) => {
+    cb.onchange = async () => {
+      const note = (state.snapshot.notes || []).find((n) => n.id === cb.dataset.noteId);
+      if (!note) return;
+      const doc = decodeBodyJson(note.bodyJson);
+      const idx = Number(cb.dataset.blockIdx);
+      if (doc.blocks[idx]) {
+        doc.blocks[idx].checked = cb.checked;
+        note.bodyJson = JSON.stringify(doc);
+        note.plainTextPreview = toPlainPreview(doc);
+        note.updatedAt = Date.now();
+        render();
+        await pushSnapshotToDrive();
+      }
+    };
+  });
+}
+
+// --- Screen Renderers ---
+function renderHome(container, query, data) {
+  $("page-title").textContent = t("appName");
+  const { cats, tasks, notes, files } = data;
+  const now = Date.now();
+  const weekAhead = now + 7 * 24 * 3600 * 1000;
+
+  if (query) {
+    const mCats = cats.filter((c) => c.name.toLowerCase().includes(query));
+    const mTasks = tasks.filter((x) => x.title.toLowerCase().includes(query) || (x.description || "").toLowerCase().includes(query));
+    const mNotes = notes.filter((n) => n.title.toLowerCase().includes(query) || (n.plainTextPreview || "").toLowerCase().includes(query));
+    const mFiles = files.filter((f) => (f.displayName || "").toLowerCase().includes(query));
+    container.innerHTML = `
+      <div class="section-head"><h3>সার্চ ফলাফল (${mCats.length + mTasks.length + mNotes.length + mFiles.length})</h3></div>
+      <div class="list-stack">
+        ${mCats.map((c) => `<div class="card sr-cat" data-id="${esc(c.id)}" style="cursor:pointer">📁 <strong>${esc(c.name)}</strong> (${t("knowledge")})</div>`).join("")}
+        ${mTasks.map((x) => `<div class="card sr-task" data-id="${esc(x.id)}" style="cursor:pointer">☑️ <strong>${esc(x.title)}</strong> (${statusLabel(x.status)})</div>`).join("")}
+        ${mNotes.map((n) => `<div class="card sr-note" data-pt="${esc(n.parentType)}" data-pid="${esc(n.parentId)}" style="cursor:pointer">📝 <strong>${esc(n.title)}</strong><div class="muted-text" style="font-size:12px">${esc(n.plainTextPreview)}</div></div>`).join("")}
+        ${mFiles.map((f) => `<div class="card sr-file" data-did="${esc(f.driveFileId)}" data-name="${esc(f.originalFilename)}" style="cursor:pointer">📎 <strong>${esc(f.displayName)}</strong> (${formatBytes(f.sizeBytes)})</div>`).join("")}
       </div>
     `;
-  } else if (state.route === "knowledge") {
-    $("page-title").textContent = "Knowledge Base";
-    if (state.selectedCategoryId) {
-      const cat = cats.find((c) => c.id === state.selectedCategoryId);
-      const catFiles = files.filter((f) => f.parentId === cat.id);
-      container.innerHTML = `
-        <button id="back-kb" class="btn-secondary">← Back</button>
-        <h3>${cat.name}</h3>
-        <div id="pc-dropzone" class="dropzone">
-          Drag &amp; Drop files here or select multiple/folder to upload directly to Google Drive
-          <br/><br/>
-          <input id="pc-file-input" type="file" multiple />
-          <input id="pc-folder-input" type="file" webkitdirectory multiple />
+    container.querySelectorAll(".sr-cat").forEach((el) => (el.onclick = () => setRoute("knowledge", { categoryId: el.dataset.id })));
+    container.querySelectorAll(".sr-task").forEach((el) => (el.onclick = () => setRoute("tasks", { taskId: el.dataset.id })));
+    container.querySelectorAll(".sr-note").forEach((el) => (el.onclick = () => el.dataset.pt === "CATEGORY" ? setRoute("knowledge", { categoryId: el.dataset.pid }) : setRoute("tasks", { taskId: el.dataset.pid })));
+    container.querySelectorAll(".sr-file").forEach((el) => (el.onclick = () => drive.downloadBlobToBrowser(el.dataset.did, el.dataset.name)));
+    return;
+  }
+
+  const completed = tasks.filter((x) => x.status === "COMPLETED").length;
+  const inProg = tasks.filter((x) => x.status === "IN_PROGRESS").length;
+  const pending = tasks.filter((x) => x.status === "PENDING").length;
+  const overdue = tasks.filter((x) => x.deadline && x.deadline < now && x.status !== "COMPLETED").length;
+  const upcoming = tasks.filter((x) => x.deadline && x.deadline >= now && x.deadline <= weekAhead && x.status !== "COMPLETED").length;
+
+  const recent = [
+    ...notes.map((n) => ({ type: "NOTE", title: n.title, sub: "নোট", time: n.updatedAt, parentType: n.parentType, parentId: n.parentId })),
+    ...tasks.map((x) => ({ type: "TASK", title: x.title, sub: `টাস্ক • ${statusLabel(x.status)}`, time: x.updatedAt, id: x.id })),
+    ...files.map((f) => ({ type: "FILE", title: f.displayName, sub: "ফাইল যোগ হয়েছে", time: f.updatedAt, driveFileId: f.driveFileId, name: f.originalFilename }))
+  ].sort((a, b) => (b.time || 0) - (a.time || 0)).slice(0, 6);
+
+  container.innerHTML = `
+    <div class="bento-hero">
+      <div id="home-go-kb" class="bento-card bento-blue">
+        <div style="font-size:22px">📚</div>
+        <div style="font-weight:800;font-size:17px">${t("knowledgeBase")}</div>
+        <div style="font-size:13px;opacity:.92">${cats.length} ${t("categoriesCount")} • ${notes.length} ${t("notesCount")}</div>
+      </div>
+      <div id="home-go-tasks" class="bento-card bento-green">
+        <div style="font-size:22px">☑️</div>
+        <div style="font-weight:800;font-size:17px">${t("taskManagement")}</div>
+        <div style="font-size:13px;opacity:.92">${tasks.length} ${t("tasksCount")}</div>
+      </div>
+    </div>
+
+    <div class="section-head">
+      <h3>${t("taskOverview")}</h3>
+      <button id="home-new-task" class="btn-primary btn-sm">${t("newTask")}</button>
+    </div>
+
+    <div class="grid-cards">
+      <div class="card stat-card" data-filter="ALL"><span class="stat-icon">📋</span><div class="stat-num">${tasks.length}</div><div class="stat-label">${t("total")}</div></div>
+      <div class="card stat-card" data-filter="IN_PROGRESS"><span class="stat-icon">🔄</span><div class="stat-num">${inProg}</div><div class="stat-label">${t("inProgress")}</div></div>
+      <div class="card stat-card" data-filter="COMPLETED"><span class="stat-icon">✅</span><div class="stat-num" style="color:var(--success)">${completed}</div><div class="stat-label">${t("completed")}</div></div>
+      <div class="card stat-card" data-filter="PENDING"><span class="stat-icon">⏸️</span><div class="stat-num" style="color:var(--warning)">${pending}</div><div class="stat-label">${t("pending")}</div></div>
+      <div class="card stat-card" data-filter="ALL"><span class="stat-icon">⚠️</span><div class="stat-num" style="color:var(--danger)">${overdue}</div><div class="stat-label">${t("overdue")}</div></div>
+      <div class="card stat-card" data-filter="ALL"><span class="stat-icon">📅</span><div class="stat-num" style="color:#6b3fa0">${upcoming}</div><div class="stat-label">${t("upcoming")}</div></div>
+    </div>
+
+    <div class="section-head"><h3>${t("recentActivities")}</h3></div>
+    <div class="list-stack">
+      ${recent.length ? recent.map((r, i) => `
+        <div class="card recent-row" data-idx="${i}" style="display:flex;justify-content:space-between;align-items:center;gap:10px;cursor:pointer">
+          <div>
+            <div style="font-weight:700">${r.type === "NOTE" ? "📄" : r.type === "TASK" ? "✅" : "📎"} ${esc(r.title)}</div>
+            <div class="muted-text" style="font-size:12px">${esc(r.sub)}</div>
+          </div>
+          <div class="muted-text" style="font-size:12px;white-space:nowrap">${formatRelative(r.time)}</div>
         </div>
-        <table class="file-table">
-          <thead><tr><th>Filename</th><th>Type</th><th>Size</th><th>Status</th><th>Actions</th></tr></thead>
-          <tbody>
-            ${catFiles.map((f) => `
-              <tr>
-                <td>${f.displayName}</td>
-                <td>${(f.extension || "FILE").toUpperCase()}</td>
-                <td>${(f.sizeBytes / 1024).toFixed(1)} KB</td>
-                <td>☁️ Cloud</td>
-                <td><button class="btn-secondary dl-btn" data-id="${f.driveFileId}" data-name="${f.originalFilename}">Download</button></td>
-              </tr>
-            `).join("")}
-          </tbody>
-        </table>
-      `;
-      $("back-kb").onclick = () => { state.selectedCategoryId = null; render(); };
+      `).join("") : `<div class="card muted-text">এখনো কোনো সাম্প্রতিক কার্যক্রম নেই।</div>`}
+    </div>
+  `;
+
+  $("home-go-kb").onclick = () => setRoute("knowledge");
+  $("home-go-tasks").onclick = () => setRoute("tasks");
+  $("home-new-task").onclick = () => showTaskModal();
+  container.querySelectorAll(".stat-card").forEach((el) => {
+    el.onclick = () => setRoute("tasks", { taskFilter: el.dataset.filter });
+  });
+  container.querySelectorAll(".recent-row").forEach((el) => {
+    el.onclick = () => {
+      const r = recent[Number(el.dataset.idx)];
+      if (!r) return;
+      if (r.type === "TASK") setRoute("tasks", { taskId: r.id });
+      else if (r.type === "NOTE") r.parentType === "CATEGORY" ? setRoute("knowledge", { categoryId: r.parentId }) : setRoute("tasks", { taskId: r.parentId });
+      else if (r.type === "FILE") drive.downloadBlobToBrowser(r.driveFileId, r.name);
+    };
+  });
+}
+
+function renderKnowledge(container, query, data) {
+  const { cats, notes, files } = data;
+  if (state.selectedCategoryId) {
+    const cat = cats.find((c) => c.id === state.selectedCategoryId);
+    if (!cat) {
+      state.selectedCategoryId = null;
+      return renderKnowledge(container, query, data);
+    }
+    $("page-title").textContent = cat.name;
+    const catNotes = notes.filter((n) => n.parentType === "CATEGORY" && n.parentId === cat.id);
+    const catFiles = files.filter((f) => f.parentType === "CATEGORY" && f.parentId === cat.id);
+    const catColor = colorLongToCss(cat.colorHex);
+    const catEmoji = CATEGORY_ICON_EMOJI[cat.iconName] || "📁";
+
+    container.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+        <button id="back-kb" class="btn-secondary">${t("back")}</button>
+        <div style="display:flex;gap:8px">
+          <button id="cat-edit-btn" class="btn-secondary">${t("edit")}</button>
+          <button id="cat-del-btn" class="btn-danger">${t("del")}</button>
+        </div>
+      </div>
+
+      <div class="card" style="display:flex;align-items:center;gap:12px;margin-bottom:8px">
+        <div class="cat-icon-box" style="background:${catColor}22;color:${catColor}">${catEmoji}</div>
+        <div>
+          <div style="font-size:18px;font-weight:800">${esc(cat.name)}</div>
+          <div class="muted-text" style="font-size:13px">${esc(cat.description || `${catNotes.length} ${t("notesCount")} • ${catFiles.length} ${t("files")}`)}</div>
+        </div>
+      </div>
+
+      <div class="tabs-row">
+        <button class="tab-btn ${state.categoryTab === "notes" ? "active" : ""}" data-tab="notes">${t("notes")} (${catNotes.length})</button>
+        <button class="tab-btn ${state.categoryTab === "files" ? "active" : ""}" data-tab="files">${t("files")} (${catFiles.length})</button>
+      </div>
+
+      ${state.categoryTab === "notes" ? `
+        <div style="margin-bottom:12px;display:flex;justify-content:flex-end">
+          <button id="cat-add-note" class="btn-primary">${t("newNote")}</button>
+        </div>
+        <div class="list-stack">
+          ${catNotes.length ? catNotes.map((n) => `
+            <div class="card">
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:8px">
+                <div>
+                  <div style="font-weight:800;font-size:16px">${esc(n.title)}</div>
+                  <div class="muted-text" style="font-size:12px">${formatRelative(n.updatedAt)}</div>
+                </div>
+                <div style="display:flex;gap:6px">
+                  <button class="btn-secondary btn-sm note-edit-btn" data-id="${esc(n.id)}">${t("edit")}</button>
+                  <button class="btn-danger btn-sm note-del-btn" data-id="${esc(n.id)}">${t("del")}</button>
+                </div>
+              </div>
+              <div>${renderRichBlocksHtml(n.bodyJson, n.id)}</div>
+            </div>
+          `).join("") : `<div class="card muted-text">${t("noNotes")}</div>`}
+        </div>
+      ` : `
+        <div id="pc-dropzone" class="dropzone">
+          <div style="font-weight:600;margin-bottom:8px">ফাইল ড্র্যাগ করে ছাড়ুন অথবা ব্রাউজ করুন (সরাসরি Google Drive-এ আপলোড হবে)</div>
+          <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
+            <label class="btn-primary" style="cursor:pointer">ফাইল নির্বাচন <input id="pc-file-input" type="file" multiple hidden /></label>
+            <label class="btn-secondary" style="cursor:pointer">ফোল্ডার আপলোড <input id="pc-folder-input" type="file" webkitdirectory multiple hidden /></label>
+          </div>
+        </div>
+        <div class="list-stack">
+          ${catFiles.length ? catFiles.map((f) => `
+            <div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+              <div>
+                <div style="font-weight:700">📎 ${esc(f.displayName)}</div>
+                <div class="muted-text" style="font-size:12px">${formatBytes(f.sizeBytes)} • ${esc((f.extension || "FILE").toUpperCase())} • ☁️ Cloud</div>
+              </div>
+              <div style="display:flex;gap:6px">
+                <button class="btn-secondary btn-sm dl-btn" data-id="${esc(f.driveFileId)}" data-name="${esc(f.originalFilename)}">${t("download")}</button>
+                <button class="btn-danger btn-sm file-del-btn" data-id="${esc(f.id)}">${t("del")}</button>
+              </div>
+            </div>
+          `).join("") : `<div class="card muted-text">${t("noFiles")}</div>`}
+        </div>
+      `}
+    `;
+
+    $("back-kb").onclick = () => { state.selectedCategoryId = null; render(); };
+    $("cat-edit-btn").onclick = () => showCategoryModal(cat);
+    $("cat-del-btn").onclick = async () => {
+      if (!confirm(`"${cat.name}" ক্যাটাগরিটি রিসাইকেল বিনে পাঠাবেন?`)) return;
+      cat.deletedAt = Date.now();
+      state.selectedCategoryId = null;
+      render();
+      await pushSnapshotToDrive();
+    };
+    container.querySelectorAll(".tab-btn").forEach((tb) => {
+      tb.onclick = () => { state.categoryTab = tb.dataset.tab; render(); };
+    });
+
+    if (state.categoryTab === "notes") {
+      $("cat-add-note").onclick = () => openNoteEditor("CATEGORY", cat.id, null);
+      container.querySelectorAll(".note-edit-btn").forEach((b) => {
+        b.onclick = () => openNoteEditor("CATEGORY", cat.id, b.dataset.id);
+      });
+      container.querySelectorAll(".note-del-btn").forEach((b) => {
+        b.onclick = async () => {
+          const n = state.snapshot.notes.find((x) => x.id === b.dataset.id);
+          if (n && confirm("নোটটি মুছবেন?")) {
+            n.deletedAt = Date.now();
+            render();
+            await pushSnapshotToDrive();
+          }
+        };
+      });
+      attachNoteCheckboxHandlers(container);
+    } else {
       $("pc-file-input").onchange = (e) => handlePcUpload(e.target.files, "CATEGORY", cat.id, cat.number, cat.name);
       $("pc-folder-input").onchange = (e) => handlePcUpload(e.target.files, "CATEGORY", cat.id, cat.number, cat.name);
       const dz = $("pc-dropzone");
       dz.ondragover = (e) => e.preventDefault();
       dz.ondrop = (e) => { e.preventDefault(); handlePcUpload(e.dataTransfer.files, "CATEGORY", cat.id, cat.number, cat.name); };
-      container.querySelectorAll(".dl-btn").forEach((b) => {
-        b.onclick = () => drive.downloadBlobToBrowser(b.dataset.id, b.dataset.name);
-      });
-    } else {
-      const visibleCats = query ? cats.filter((c) => c.name.toLowerCase().includes(query)) : cats;
-      container.innerHTML = `
-        <div class="grid-cards">
-          ${visibleCats.map((c) => `<div class="card cat-card" data-id="${c.id}" style="cursor:pointer;text-align:center"><strong>${c.name}</strong></div>`).join("")}
-        </div>
-      `;
-      container.querySelectorAll(".cat-card").forEach((el) => {
-        el.onclick = () => { state.selectedCategoryId = el.dataset.id; render(); };
-      });
-    }
-  } else if (state.route === "tasks") {
-    $("page-title").textContent = "Task Management";
-    const visibleTasks = query ? tasks.filter((t) => t.title.toLowerCase().includes(query)) : tasks;
-    container.innerHTML = `
-      <table class="file-table">
-        <thead><tr><th>Title</th><th>Status</th><th>Start</th><th>Deadline</th></tr></thead>
-        <tbody>
-          ${visibleTasks.map((t) => `
-            <tr>
-              <td>${t.title}</td>
-              <td>${t.status}</td>
-              <td>${new Date(t.startDate).toDateString()}</td>
-              <td>${t.deadline ? new Date(t.deadline).toDateString() : "-"}</td>
-            </tr>
-          `).join("")}
-        </tbody>
-      </table>
-    `;
-  } else if (state.route === "settings") {
-    $("page-title").textContent = "Settings";
-    container.innerHTML = `
-      <div class="card" style="margin-bottom:12px">
-        <h3>Cloud Storage &amp; Encrypted Backup</h3>
-        <p>Google Drive folder: My Notes/ • Free storage is shared with Gmail, Drive, and Photos.</p>
-        <button id="scan-backups-btn" class="btn-primary">Scan &amp; Decrypt Drive Backup</button>
-        <div id="backup-list" style="margin-top:10px"></div>
-      </div>
-      <div class="card">
-        <h3>Keyboard Shortcuts</h3>
-        <p>Search: Ctrl/Cmd+K • Save: Ctrl/Cmd+S • New Note: Ctrl+Shift+N • New Task: Ctrl+Alt+N • Undo/Redo: Ctrl+Z / Ctrl+Y</p>
-      </div>
-    `;
-    $("scan-backups-btn").onclick = async () => {
-      const folders = await drive.ensureFolders();
-      const q = `'${folders.encryptedBackupsId}' in parents and trashed=false`;
-      const res = await drive.authFetch(`https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id,name,size)`);
-      const list = (await res.json()).files || [];
-      $("backup-list").innerHTML = list.map((b) => `<button class="btn-secondary restore-b-btn" data-id="${b.id}">${b.name}</button>`).join(" ");
-      $("backup-list").querySelectorAll(".restore-b-btn").forEach((btn) => {
-        btn.onclick = async () => {
-          const pass = prompt("Enter your Recovery Passphrase:");
-          if (!pass) return;
-          try {
-            const pkg = await drive.downloadJson(btn.dataset.id);
-            const restored = await decryptBackupPackage(pkg, pass);
-            state.snapshot = restored;
-            alert(`Decrypted ${restored.categories.length} categories and ${restored.tasks.length} tasks successfully.`);
+      container.querySelectorAll(".dl-btn").forEach((b) => (b.onclick = () => drive.downloadBlobToBrowser(b.dataset.id, b.dataset.name)));
+      container.querySelectorAll(".file-del-btn").forEach((b) => {
+        b.onclick = async () => {
+          const f = state.snapshot.files.find((x) => x.id === b.dataset.id);
+          if (f && confirm("ফাইলটি তালিকা থেকে মুছবেন?")) {
+            f.deletedAt = Date.now();
             render();
-          } catch (e) {
-            alert("Decryption failed: " + e.message);
+            await pushSnapshotToDrive();
           }
         };
       });
+    }
+    return;
+  }
+
+  $("page-title").textContent = t("knowledgeBase");
+  const visibleCats = query ? cats.filter((c) => c.name.toLowerCase().includes(query)) : cats;
+  container.innerHTML = `
+    <div class="section-head" style="margin-top:0">
+      <h3>${t("knowledgeBase")} (${visibleCats.length})</h3>
+      <div style="display:flex;gap:8px">
+        ${cats.length === 0 ? `<button id="seed-starter-btn" class="btn-secondary">ডিফল্ট ১২টি ক্যাটাগরি যোগ করুন</button>` : ""}
+        <button id="add-cat-btn" class="btn-primary">${t("newCategory")}</button>
+      </div>
+    </div>
+    <div class="kb-grid">
+      ${visibleCats.map((c) => {
+        const col = colorLongToCss(c.colorHex);
+        const emoji = CATEGORY_ICON_EMOJI[c.iconName] || "📁";
+        const cNotes = notes.filter((n) => n.parentType === "CATEGORY" && n.parentId === c.id).length;
+        return `
+          <div class="card cat-card" data-id="${esc(c.id)}">
+            <div class="cat-icon-box" style="background:${col}1f;color:${col}">${emoji}</div>
+            <div style="font-weight:700;font-size:15px">${esc(c.name)}</div>
+            <div class="muted-text" style="font-size:11px">${cNotes} ${t("notesCount")}</div>
+          </div>
+        `;
+      }).join("")}
+    </div>
+  `;
+
+  $("add-cat-btn").onclick = () => showCategoryModal();
+  if ($("seed-starter-btn")) {
+    $("seed-starter-btn").onclick = async () => {
+      seedStarterCategoriesIfEmpty();
+      render();
+      await pushSnapshotToDrive();
     };
   }
+  container.querySelectorAll(".cat-card").forEach((el) => {
+    el.onclick = () => {
+      state.selectedCategoryId = el.dataset.id;
+      state.categoryTab = "notes";
+      render();
+    };
+  });
+}
+
+function renderTasks(container, query, data) {
+  const { cats, tasks, notes, files } = data;
+  if (state.selectedTaskId) {
+    const task = tasks.find((x) => x.id === state.selectedTaskId);
+    if (!task) {
+      state.selectedTaskId = null;
+      return renderTasks(container, query, data);
+    }
+    $("page-title").textContent = task.title;
+    const linkedCat = cats.find((c) => c.id === task.categoryId);
+    const taskNotes = notes.filter((n) => n.parentType === "TASK" && n.parentId === task.id);
+    const taskFiles = files.filter((f) => f.parentType === "TASK" && f.parentId === task.id);
+
+    container.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+        <button id="back-tasks" class="btn-secondary">${t("back")}</button>
+        <div style="display:flex;gap:8px">
+          <button id="t-edit-btn" class="btn-secondary">${t("edit")}</button>
+          <button id="t-del-btn" class="btn-danger">${t("del")}</button>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:14px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+          <select id="t-status-select" style="font-weight:700">
+            <option value="NOT_STARTED" ${task.status === "NOT_STARTED" ? "selected" : ""}>${t("notStarted")}</option>
+            <option value="IN_PROGRESS" ${task.status === "IN_PROGRESS" ? "selected" : ""}>${t("inProgress")}</option>
+            <option value="PENDING" ${task.status === "PENDING" ? "selected" : ""}>${t("pending")}</option>
+            <option value="COMPLETED" ${task.status === "COMPLETED" ? "selected" : ""}>${t("completed")}</option>
+          </select>
+          ${linkedCat ? `<button id="t-open-cat" class="chip-btn">📁 ${esc(linkedCat.name)}</button>` : ""}
+        </div>
+        <div class="muted-text" style="font-size:13px;margin-top:8px">
+          Start: ${formatDate(task.startDate)} • Deadline: ${formatDate(task.deadline)}
+        </div>
+        ${task.description ? `<p style="margin:10px 0 0">${esc(task.description)}</p>` : ""}
+      </div>
+
+      <div class="section-head">
+        <h3>${t("notes")} (${taskNotes.length})</h3>
+        <button id="t-add-note" class="btn-primary btn-sm">${t("newNote")}</button>
+      </div>
+      <div class="list-stack" style="margin-bottom:16px">
+        ${taskNotes.length ? taskNotes.map((n) => `
+          <div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:6px">
+              <div>
+                <div style="font-weight:700">${esc(n.title)}</div>
+                <div class="muted-text" style="font-size:12px">${formatRelative(n.updatedAt)}</div>
+              </div>
+              <div style="display:flex;gap:6px">
+                <button class="btn-secondary btn-sm t-note-edit" data-id="${esc(n.id)}">${t("edit")}</button>
+                <button class="btn-danger btn-sm t-note-del" data-id="${esc(n.id)}">${t("del")}</button>
+              </div>
+            </div>
+            <div>${renderRichBlocksHtml(n.bodyJson, n.id)}</div>
+          </div>
+        `).join("") : `<div class="card muted-text">${t("noNotes")}</div>`}
+      </div>
+
+      <div class="section-head">
+        <h3>${t("files")} (${taskFiles.length})</h3>
+        <label class="btn-primary btn-sm" style="cursor:pointer">${t("addFile")} <input id="t-file-input" type="file" multiple hidden /></label>
+      </div>
+      <div class="list-stack">
+        ${taskFiles.length ? taskFiles.map((f) => `
+          <div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <div>
+              <div style="font-weight:700">📎 ${esc(f.displayName)}</div>
+              <div class="muted-text" style="font-size:12px">${formatBytes(f.sizeBytes)} • ☁️ Cloud</div>
+            </div>
+            <div style="display:flex;gap:6px">
+              <button class="btn-secondary btn-sm dl-btn" data-id="${esc(f.driveFileId)}" data-name="${esc(f.originalFilename)}">${t("download")}</button>
+              <button class="btn-danger btn-sm t-file-del" data-id="${esc(f.id)}">${t("del")}</button>
+            </div>
+          </div>
+        `).join("") : `<div class="card muted-text">${t("noFiles")}</div>`}
+      </div>
+    `;
+
+    $("back-tasks").onclick = () => { state.selectedTaskId = null; render(); };
+    $("t-edit-btn").onclick = () => showTaskModal(task);
+    $("t-del-btn").onclick = async () => {
+      if (!confirm(`"${task.title}" টাস্কটি মুছবেন?`)) return;
+      task.deletedAt = Date.now();
+      state.selectedTaskId = null;
+      render();
+      await pushSnapshotToDrive();
+    };
+    $("t-status-select").onchange = async (e) => {
+      task.status = e.target.value;
+      task.updatedAt = Date.now();
+      render();
+      await pushSnapshotToDrive();
+    };
+    if ($("t-open-cat")) $("t-open-cat").onclick = () => setRoute("knowledge", { categoryId: linkedCat.id });
+    $("t-add-note").onclick = () => openNoteEditor("TASK", task.id, null);
+    container.querySelectorAll(".t-note-edit").forEach((b) => (b.onclick = () => openNoteEditor("TASK", task.id, b.dataset.id)));
+    container.querySelectorAll(".t-note-del").forEach((b) => {
+      b.onclick = async () => {
+        const n = state.snapshot.notes.find((x) => x.id === b.dataset.id);
+        if (n && confirm("নোটটি মুছবেন?")) { n.deletedAt = Date.now(); render(); await pushSnapshotToDrive(); }
+      };
+    });
+    attachNoteCheckboxHandlers(container);
+    $("t-file-input").onchange = (e) => handlePcUpload(e.target.files, "TASK", task.id, 0, task.title);
+    container.querySelectorAll(".dl-btn").forEach((b) => (b.onclick = () => drive.downloadBlobToBrowser(b.dataset.id, b.dataset.name)));
+    container.querySelectorAll(".t-file-del").forEach((b) => {
+      b.onclick = async () => {
+        const f = state.snapshot.files.find((x) => x.id === b.dataset.id);
+        if (f && confirm("ফাইলটি মুছবেন?")) { f.deletedAt = Date.now(); render(); await pushSnapshotToDrive(); }
+      };
+    });
+    return;
+  }
+
+  $("page-title").textContent = t("taskManagement");
+  const now = Date.now();
+  const inProg = tasks.filter((x) => x.status === "IN_PROGRESS").length;
+  const pending = tasks.filter((x) => x.status === "PENDING").length;
+  const completed = tasks.filter((x) => x.status === "COMPLETED").length;
+  const overdue = tasks.filter((x) => x.deadline && x.deadline < now && x.status !== "COMPLETED").length;
+
+  const filtered = tasks
+    .filter((x) => state.taskFilter === "ALL" || x.status === state.taskFilter)
+    .filter((x) => !query || x.title.toLowerCase().includes(query) || (x.description || "").toLowerCase().includes(query));
+
+  container.innerHTML = `
+    <div class="card" style="display:flex;justify-content:space-around;text-align:center;margin-bottom:14px;flex-wrap:wrap;gap:8px">
+      <div><strong>${tasks.length}</strong><div class="muted-text" style="font-size:12px">${t("total")}</div></div>
+      <div><strong style="color:var(--primary)">${inProg}</strong><div class="muted-text" style="font-size:12px">${t("inProgress")}</div></div>
+      <div><strong style="color:var(--warning)">${pending}</strong><div class="muted-text" style="font-size:12px">${t("pending")}</div></div>
+      <div><strong style="color:var(--success)">${completed}</strong><div class="muted-text" style="font-size:12px">${t("completed")}</div></div>
+      <div><strong style="color:var(--danger)">${overdue}</strong><div class="muted-text" style="font-size:12px">${t("overdue")}</div></div>
+    </div>
+
+    <div class="section-head" style="margin-top:0">
+      <div style="display:flex;gap:6px">
+        <button id="t-view-cards" class="btn-secondary btn-sm">কার্ড</button>
+        <button id="t-view-table" class="btn-secondary btn-sm">টেবিল</button>
+      </div>
+      <button id="add-task-btn" class="btn-primary">${t("newTask")}</button>
+    </div>
+
+    <div class="chip-row">
+      ${[
+        ["ALL", t("all")],
+        ["NOT_STARTED", t("notStarted")],
+        ["IN_PROGRESS", t("inProgress")],
+        ["PENDING", t("pending")],
+        ["COMPLETED", t("completed")]
+      ].map(([k, lbl]) => `<button class="chip-btn t-filter-chip ${state.taskFilter === k ? "active" : ""}" data-k="${k}">${lbl}</button>`).join("")}
+    </div>
+
+    ${filtered.length === 0 ? `<div class="card muted-text">${t("noTasks")}</div>` : state.taskView === "table" ? `
+      <div class="file-table-wrap">
+        <table class="file-table">
+          <thead><tr><th>শিরোনাম</th><th>স্ট্যাটাস</th><th>শুরু</th><th>ডেডলাইন</th></tr></thead>
+          <tbody>
+            ${filtered.map((x) => `
+              <tr class="task-row" data-id="${esc(x.id)}" style="cursor:pointer">
+                <td><strong>${esc(x.title)}</strong></td>
+                <td><span class="status-badge st-${esc(x.status)}">${statusLabel(x.status)}</span></td>
+                <td>${formatDate(x.startDate)}</td>
+                <td>${formatDate(x.deadline)}</td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      </div>
+    ` : `
+      <div class="list-stack">
+        ${filtered.map((x) => {
+          const cat = cats.find((c) => c.id === x.categoryId);
+          const isOver = x.deadline && x.deadline < now && x.status !== "COMPLETED";
+          return `
+            <div class="card task-row" data-id="${esc(x.id)}" style="cursor:pointer;${isOver ? "border-color:#fca5a5" : ""}">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                <strong style="font-size:16px">${esc(x.title)}</strong>
+                <div style="display:flex;gap:6px">
+                  <span class="status-badge st-${esc(x.status)}">${statusLabel(x.status)}</span>
+                  ${isOver ? `<span class="status-badge st-OVERDUE">${t("overdue")}</span>` : ""}
+                </div>
+              </div>
+              <div class="muted-text" style="font-size:13px;margin-top:6px">
+                Start: ${formatDate(x.startDate)} • Deadline: ${formatDate(x.deadline)}
+                ${cat ? ` • 📁 ${esc(cat.name)}` : ""}
+              </div>
+            </div>
+          `;
+        }).join("")}
+      </div>
+    `}
+  `;
+
+  $("add-task-btn").onclick = () => showTaskModal();
+  $("t-view-cards").onclick = () => { state.taskView = "cards"; localStorage.setItem("ip_task_view", "cards"); render(); };
+  $("t-view-table").onclick = () => { state.taskView = "table"; localStorage.setItem("ip_task_view", "table"); render(); };
+  container.querySelectorAll(".t-filter-chip").forEach((c) => {
+    c.onclick = () => { state.taskFilter = c.dataset.k; render(); };
+  });
+  container.querySelectorAll(".task-row").forEach((row) => {
+    row.onclick = () => { state.selectedTaskId = row.dataset.id; render(); };
+  });
+}
+
+function renderSettings(container) {
+  $("page-title").textContent = t("settings");
+  const s = state.snapshot.settings || {};
+  const usedPct = state.driveQuota.limit > 0 ? Math.min(100, Math.round((state.driveQuota.usage / state.driveQuota.limit) * 100)) : 0;
+
+  const delCats = (state.snapshot.categories || []).filter((c) => c.deletedAt);
+  const delTasks = (state.snapshot.tasks || []).filter((x) => x.deletedAt);
+  const delNotes = (state.snapshot.notes || []).filter((n) => n.deletedAt);
+  const delFiles = (state.snapshot.files || []).filter((f) => f.deletedAt);
+
+  container.innerHTML = `
+    <div class="list-stack">
+      <div class="card">
+        <h3 style="margin-top:0">${t("appearance")}</h3>
+        <label class="field-label">থিম কালার</label>
+        <div class="chip-row" style="margin-top:6px">
+          ${THEME_PRESETS.map((p) => `
+            <button class="chip-btn theme-opt ${s.themePreset === p.key ? "active" : ""}" data-key="${p.key}" style="${s.themePreset === p.key ? `background:${p.hex};border-color:${p.hex};color:#fff` : ""}">${p.label}</button>
+          `).join("")}
+        </div>
+        <div style="display:flex;gap:12px;flex-wrap:wrap">
+          <div>
+            <label class="field-label">মোড</label><br/>
+            <select id="set-mode">
+              <option value="LIGHT" ${s.appearanceMode === "LIGHT" ? "selected" : ""}>Light</option>
+              <option value="DARK" ${s.appearanceMode === "DARK" ? "selected" : ""}>Dark</option>
+              <option value="SYSTEM" ${s.appearanceMode === "SYSTEM" ? "selected" : ""}>System</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label">ভাষা / Language</label><br/>
+            <select id="set-lang">
+              <option value="BN" ${lang() === "BN" ? "selected" : ""}>বাংলা</option>
+              <option value="EN" ${lang() === "EN" ? "selected" : ""}>English</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 style="margin-top:0">${t("cloudBackup")}</h3>
+        <div style="margin-bottom:8px">অ্যাকাউন্ট: <strong>${esc(state.profile.email || "Google Drive Connected")}</strong></div>
+        <div class="muted-text" style="font-size:13px;margin-bottom:6px">
+          Google Drive স্টোরেজ: ${formatBytes(state.driveQuota.usage)} / ${formatBytes(state.driveQuota.limit)} (${usedPct}%)
+        </div>
+        <div style="height:8px;background:var(--surface-tint);border-radius:999px;overflow:hidden;margin-bottom:12px">
+          <div style="width:${usedPct}%;height:100%;background:var(--primary)"></div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button id="set-sync-now" class="btn-primary">এখনই সিঙ্ক করুন</button>
+          <button id="scan-backups-btn" class="btn-secondary">এনক্রিপ্টেড ব্যাকআপ ডিক্রিপ্ট করুন</button>
+        </div>
+        <div id="backup-list" style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"></div>
+      </div>
+
+      <div class="card">
+        <h3 style="margin-top:0">${t("recycleBin")} (${delCats.length + delTasks.length + delNotes.length + delFiles.length})</h3>
+        ${delCats.length + delTasks.length + delNotes.length + delFiles.length === 0 ? `<div class="muted-text">রিসাইকেল বিন খালি।</div>` : `
+          <div class="list-stack">
+            ${[
+              ...delCats.map((c) => ({ kind: "categories", id: c.id, label: `📁 ${c.name}` })),
+              ...delTasks.map((x) => ({ kind: "tasks", id: x.id, label: `☑️ ${x.title}` })),
+              ...delNotes.map((n) => ({ kind: "notes", id: n.id, label: `📝 ${n.title}` })),
+              ...delFiles.map((f) => ({ kind: "files", id: f.id, label: `📎 ${f.displayName}` }))
+            ].map((item) => `
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--border)">
+                <span>${esc(item.label)}</span>
+                <button class="btn-secondary btn-sm restore-item-btn" data-kind="${item.kind}" data-id="${esc(item.id)}">পুনরুদ্ধার</button>
+              </div>
+            `).join("")}
+          </div>
+        `}
+      </div>
+    </div>
+  `;
+
+  container.querySelectorAll(".theme-opt").forEach((b) => {
+    b.onclick = async () => {
+      state.snapshot.settings = { ...(state.snapshot.settings || {}), themePreset: b.dataset.key, updatedAt: Date.now() };
+      applySyncedTheme();
+      render();
+      await pushSnapshotToDrive();
+    };
+  });
+  $("set-mode").onchange = async (e) => {
+    state.snapshot.settings = { ...(state.snapshot.settings || {}), appearanceMode: e.target.value, updatedAt: Date.now() };
+    applySyncedTheme();
+    render();
+    await pushSnapshotToDrive();
+  };
+  $("set-lang").onchange = async (e) => {
+    state.snapshot.settings = { ...(state.snapshot.settings || {}), language: e.target.value, updatedAt: Date.now() };
+    updateNavTranslations();
+    render();
+    await pushSnapshotToDrive();
+  };
+  $("set-sync-now").onclick = () => syncFromDrive();
+  $("scan-backups-btn").onclick = async () => {
+    const folders = await drive.ensureFolders();
+    const q = `'${folders.encryptedBackupsId}' in parents and trashed=false`;
+    const res = await drive.authFetch(`https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id,name,size)`);
+    const list = (await res.json()).files || [];
+    $("backup-list").innerHTML = list.length
+      ? list.map((b) => `<button class="btn-secondary restore-b-btn" data-id="${esc(b.id)}">${esc(b.name)}</button>`).join("")
+      : `<span class="muted-text">কোনো এনক্রিপ্টেড ব্যাকআপ ফাইল পাওয়া যায়নি।</span>`;
+    $("backup-list").querySelectorAll(".restore-b-btn").forEach((btn) => {
+      btn.onclick = async () => {
+        const pass = prompt("আপনার Recovery Passphrase লিখুন:");
+        if (!pass) return;
+        try {
+          const pkg = await drive.downloadJson(btn.dataset.id);
+          const restored = await decryptBackupPackage(pkg, pass);
+          state.snapshot = { ...state.snapshot, ...restored };
+          alert(`সফলভাবে ডিক্রিপ্ট হয়েছে: ${restored.categories?.length || 0} ক্যাটাগরি ও ${restored.tasks?.length || 0} টাস্ক।`);
+          render();
+        } catch (e) {
+          alert("ডিক্রিপশন ব্যর্থ: " + e.message);
+        }
+      };
+    });
+  };
+  container.querySelectorAll(".restore-item-btn").forEach((btn) => {
+    btn.onclick = async () => {
+      const arr = state.snapshot[btn.dataset.kind] || [];
+      const item = arr.find((x) => x.id === btn.dataset.id);
+      if (item) {
+        item.deletedAt = null;
+        item.updatedAt = Date.now();
+        render();
+        await pushSnapshotToDrive();
+      }
+    };
+  });
+}
+
+function render() {
+  updateNotifCount();
+  if (state.editorContext) {
+    renderNoteEditorScreen();
+    return;
+  }
+  const container = $("view-container");
+  const query = ($("global-search").value || "").trim().toLowerCase();
+  const data = getActiveData();
+
+  if (state.route === "home") renderHome(container, query, data);
+  else if (state.route === "knowledge") renderKnowledge(container, query, data);
+  else if (state.route === "tasks") renderTasks(container, query, data);
+  else if (state.route === "settings") renderSettings(container);
 }
