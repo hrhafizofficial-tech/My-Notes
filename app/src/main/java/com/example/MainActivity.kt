@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -35,16 +36,27 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.example.core.AppStrings
 import com.example.data.drive.DriveAuthManager
+import com.example.data.local.entity.NoteEntity
 import com.example.data.local.entity.ParentType
+import com.example.data.local.entity.VaultFileEntity
 import com.example.notifications.TaskReminderScheduler
 import com.example.ui.navigation.AppRoute
 import com.example.ui.screens.*
 import com.example.ui.theme.InvestigationProTheme
 import com.example.ui.viewmodel.MainViewModel
 import com.example.ui.viewmodel.NoteEditorViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private val incomingIntentFlow = MutableStateFlow<Intent?>(null)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        incomingIntentFlow.value = intent
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
@@ -52,6 +64,7 @@ class MainActivity : ComponentActivity() {
         )
         val app = application as InvestigationApp
         val initialTaskId = intent?.getStringExtra(TaskReminderScheduler.EXTRA_TASK_ID)
+        incomingIntentFlow.value = intent
 
         setContent {
             val mainViewModel: MainViewModel = viewModel(
@@ -62,6 +75,13 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             )
+            val pendingIntent by incomingIntentFlow.collectAsStateWithLifecycle()
+            LaunchedEffect(pendingIntent) {
+                pendingIntent?.let {
+                    mainViewModel.handleIncomingIntent(it)
+                    incomingIntentFlow.value = null
+                }
+            }
             val prefs by mainViewModel.preferencesState.collectAsStateWithLifecycle()
             val isLocked by mainViewModel.isLocked.collectAsStateWithLifecycle()
             val strings = remember(prefs.language) { AppStrings.forLanguage(prefs.language) }
@@ -227,6 +247,12 @@ private fun InvestigationProShell(
     val versionHistory by mainViewModel.versionHistory.collectAsStateWithLifecycle()
     val errorLogs by mainViewModel.errorLogs.collectAsStateWithLifecycle()
     val transferState by mainViewModel.container.wifiTransferManager.state.collectAsStateWithLifecycle()
+    val pendingShareRequest by mainViewModel.pendingShareRequest.collectAsStateWithLifecycle()
+    val pendingBundleImport by mainViewModel.pendingBundleImport.collectAsStateWithLifecycle()
+    val activeMediaViewer by mainViewModel.activeMediaViewer.collectAsStateWithLifecycle()
+    var moveNoteTarget by remember { mutableStateOf<NoteEntity?>(null) }
+    var moveFileTarget by remember { mutableStateOf<VaultFileEntity?>(null) }
+    var insertImageFileTarget by remember { mutableStateOf<VaultFileEntity?>(null) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(initialTaskId) {
@@ -386,16 +412,33 @@ private fun InvestigationProShell(
                     }
 
                     composable<AppRoute.Knowledge> {
+                        val noteCountsByCat = remember(allNotes) {
+                            allNotes
+                                .filter { it.parentType == ParentType.CATEGORY.name }
+                                .groupingBy { it.parentId }
+                                .eachCount()
+                        }
+                        val fileCountsByCat = remember(allFiles) {
+                            allFiles
+                                .filter { it.parentType == ParentType.CATEGORY.name }
+                                .groupingBy { it.parentId }
+                                .eachCount()
+                        }
                         KnowledgeBaseScreen(
                             strings = strings,
                             categories = categories,
                             iconStyle = prefs.iconStyle,
+                            viewMode = prefs.categoryViewMode,
+                            noteCountsByCat = noteCountsByCat,
+                            fileCountsByCat = fileCountsByCat,
+                            onChangeViewMode = { mainViewModel.updateCategoryViewMode(it) },
                             onOpenCategory = { catId -> navController.navigate(AppRoute.CategoryDetails(catId)) },
                             onSaveCategory = { existing, name, desc, icon, color ->
                                 mainViewModel.saveCategory(existing, name, desc, icon, color)
                             },
                             onDeleteCategory = { mainViewModel.softDeleteCategory(it) },
-                            onLoadStarterCategories = { mainViewModel.addStarterCategories() }
+                            onImportNotesBundle = { uri -> mainViewModel.inspectImportBundle(uri) },
+                            onPickCustomIconUri = { uri -> mainViewModel.importCategoryIconFromUri(uri) }
                         )
                     }
 
@@ -451,7 +494,16 @@ private fun InvestigationProShell(
                                 val cat = category ?: return@CategoryDetailsScreen
                                 mainViewModel.importCameraPhoto(tempFile, ParentType.CATEGORY, cat.id, cat.number, cat.name, base)
                             },
-                            onCameraMessage = { mainViewModel.emitMessage(it) }
+                            onCameraMessage = { mainViewModel.emitMessage(it) },
+                            onExportNotesBundle = { nList, fList, title ->
+                                mainViewModel.exportNotesBundle(nList, fList, title)
+                            },
+                            onMoveNote = { moveNoteTarget = it },
+                            onMoveFile = { moveFileTarget = it },
+                            onInsertImageToNote = { insertImageFileTarget = it },
+                            onOpenNoteImage = { path, title -> mainViewModel.openNoteImageInViewer(path, title) },
+                            onOpenExternalFile = { mainViewModel.openFileExternalOnly(it) },
+                            onPickCustomIconUri = { uri -> mainViewModel.importCategoryIconFromUri(uri) }
                         )
                     }
 
@@ -471,7 +523,8 @@ private fun InvestigationProShell(
                             noteId = route.noteId,
                             parentType = route.parentType,
                             parentId = route.parentId,
-                            onNavigateBack = { navController.popBackStack() }
+                            onNavigateBack = { navController.popBackStack() },
+                            onOpenNoteImage = { path, title -> mainViewModel.openNoteImageInViewer(path, title) }
                         )
                     }
 
@@ -541,7 +594,15 @@ private fun InvestigationProShell(
                                 val t = task ?: return@TaskDetailsScreen
                                 mainViewModel.importCameraPhoto(tempFile, ParentType.TASK, t.id, 0, t.title, base)
                             },
-                            onCameraMessage = { mainViewModel.emitMessage(it) }
+                            onCameraMessage = { mainViewModel.emitMessage(it) },
+                            onExportNotesBundle = { nList, fList, title ->
+                                mainViewModel.exportNotesBundle(nList, fList, title)
+                            },
+                            onMoveNote = { moveNoteTarget = it },
+                            onMoveFile = { moveFileTarget = it },
+                            onInsertImageToNote = { insertImageFileTarget = it },
+                            onOpenNoteImage = { path, title -> mainViewModel.openNoteImageInViewer(path, title) },
+                            onOpenExternalFile = { mainViewModel.openFileExternalOnly(it) }
                         )
                     }
 
@@ -665,5 +726,104 @@ private fun InvestigationProShell(
                 }
             }
         }
+    }
+
+    pendingShareRequest?.let { req ->
+        IncomingShareReceiverDialog(
+            strings = strings,
+            request = req,
+            categories = categories,
+            tasks = tasks,
+            notes = allNotes,
+            onDismiss = { mainViewModel.dismissIncomingShare() },
+            onConfirmSave = { mode, targetId, asNote, title ->
+                mainViewModel.saveIncomingShare(req, mode, targetId, asNote, title)
+            }
+        )
+    }
+
+    pendingBundleImport?.let { (uri, inspect) ->
+        BundleImportPreviewDialog(
+            strings = strings,
+            uri = uri,
+            inspect = inspect,
+            categories = categories,
+            onDismiss = { mainViewModel.dismissBundleImport() },
+            onConfirmImport = { importUri, overrideCatId ->
+                mainViewModel.confirmImportBundle(importUri, overrideCatId) { primaryCatId ->
+                    if (primaryCatId != null) {
+                        navController.navigate(AppRoute.CategoryDetails(primaryCatId))
+                    }
+                }
+            }
+        )
+    }
+
+    moveNoteTarget?.let { note ->
+        MoveItemTargetDialog(
+            strings = strings,
+            itemLabel = note.title.ifBlank { "Note" },
+            categories = categories,
+            tasks = tasks,
+            onDismiss = { moveNoteTarget = null },
+            onSelectTarget = { pType, pId ->
+                mainViewModel.moveNoteToParent(note, pType, pId)
+                moveNoteTarget = null
+            }
+        )
+    }
+
+    moveFileTarget?.let { file ->
+        MoveItemTargetDialog(
+            strings = strings,
+            itemLabel = file.displayName,
+            categories = categories,
+            tasks = tasks,
+            onDismiss = { moveFileTarget = null },
+            onSelectTarget = { pType, pId ->
+                mainViewModel.moveFileToParent(file, pType, pId)
+                moveFileTarget = null
+            }
+        )
+    }
+
+    insertImageFileTarget?.let { file ->
+        InsertImageIntoNoteDialog(
+            strings = strings,
+            file = file,
+            notes = allNotes,
+            categories = categories,
+            onDismiss = { insertImageFileTarget = null },
+            onAttachToExisting = { targetNote, removeOrig ->
+                mainViewModel.attachVaultImageToNote(
+                    file = file,
+                    targetNote = targetNote,
+                    fallbackParentType = ParentType.CATEGORY,
+                    fallbackParentId = file.parentId,
+                    newNoteTitle = file.userBaseName,
+                    removeFromVault = removeOrig
+                )
+                insertImageFileTarget = null
+            },
+            onCreateNewNoteWithImage = { catId, title, removeOrig ->
+                mainViewModel.attachVaultImageToNote(
+                    file = file,
+                    targetNote = null,
+                    fallbackParentType = ParentType.CATEGORY,
+                    fallbackParentId = catId,
+                    newNoteTitle = title,
+                    removeFromVault = removeOrig
+                )
+                insertImageFileTarget = null
+            }
+        )
+    }
+
+    activeMediaViewer?.let { target ->
+        InAppMediaViewerDialog(
+            strings = strings,
+            target = target,
+            onDismiss = { mainViewModel.dismissMediaViewer() }
+        )
     }
 }

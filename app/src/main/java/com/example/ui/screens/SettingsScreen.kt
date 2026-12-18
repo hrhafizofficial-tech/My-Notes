@@ -254,7 +254,7 @@ fun SettingsScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(strings.fileOpeningPrefs, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
                             Text(
-                                "Always open PDF & Images in External Apps",
+                                "Open PDF & Images in External Apps first (Off = Built-in Viewer)",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

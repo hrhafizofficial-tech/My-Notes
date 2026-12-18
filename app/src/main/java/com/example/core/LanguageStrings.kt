@@ -124,10 +124,23 @@ data class AppStrings(
     val share: String,
     val download: String,
     val noResults: String,
+    val chooseFromGallery: String,
     val chooseFromDevice: String,
     val takePhotoCamera: String,
     val cameraPermissionRequired: String,
-    val draftSavedLocal: String
+    val draftSavedLocal: String,
+    val moveTo: String,
+    val moveToNote: String,
+    val exportNotesBundle: String,
+    val importNotesBundle: String,
+    val saveToInbox: String,
+    val viewTiles: String,
+    val viewLargeTiles: String,
+    val viewList: String,
+    val viewCompact: String,
+    val viewBoard: String,
+    val customIconFromGallery: String,
+    val openExternalApp: String
 ) {
     fun taskStatusLabel(status: String): String = when (status) {
         TaskStatus.NOT_STARTED.name -> notStarted
@@ -201,10 +214,23 @@ data class AppStrings(
                 share = "শেয়ার",
                 download = "ডাউনলোড",
                 noResults = "কোনো তথ্য পাওয়া যায়নি",
-                chooseFromDevice = "ডিভাইস থেকে ফাইল বেছে নিন",
+                chooseFromGallery = "গ্যালারি থেকে ছবি / ভিডিও",
+                chooseFromDevice = "ফাইল ম্যানেজার থেকে ফাইল",
                 takePhotoCamera = "ক্যামেরা দিয়ে ছবি তুলুন",
                 cameraPermissionRequired = "ছবি তুলতে ক্যামেরার অনুমতি প্রয়োজন",
-                draftSavedLocal = "লোকাল সেভ সম্পন্ন"
+                draftSavedLocal = "লোকাল সেভ সম্পন্ন",
+                moveTo = "অন্যত্র সরান (Move)",
+                moveToNote = "নোটের ভেতর যুক্ত করুন",
+                exportNotesBundle = "নোট প্যাকেজ এক্সপোর্ট (.zip)",
+                importNotesBundle = "নোট প্যাকেজ ইমপোর্ট (.zip)",
+                saveToInbox = "ইনবক্সে সেভ করুন (পরে সরানো যাবে)",
+                viewTiles = "টাইলস (৩ কলাম)",
+                viewLargeTiles = "বড় টাইলস (২ কলাম)",
+                viewList = "বিস্তারিত লিস্ট",
+                viewCompact = "কম্প্যাক্ট লিস্ট",
+                viewBoard = "স্ট্যাটাস বোর্ড",
+                customIconFromGallery = "গ্যালারি থেকে নিজের আইকন/ছবি নিন",
+                openExternalApp = "বাইরের অ্যাপে খুলুন"
             )
 
             AppLanguage.EN -> AppStrings(
@@ -269,10 +295,23 @@ data class AppStrings(
                 share = "Share",
                 download = "Download",
                 noResults = "No matching items found",
-                chooseFromDevice = "Choose Files from Device",
+                chooseFromGallery = "Choose from Gallery (Photos / Videos)",
+                chooseFromDevice = "File Manager (Documents / All Files)",
                 takePhotoCamera = "Take Photo (Camera)",
                 cameraPermissionRequired = "Camera permission is required to take photos",
-                draftSavedLocal = "Local save complete"
+                draftSavedLocal = "Local save complete",
+                moveTo = "Move to Category / Task",
+                moveToNote = "Insert into Note",
+                exportNotesBundle = "Export Notes Bundle (.zip)",
+                importNotesBundle = "Import Notes Bundle (.zip)",
+                saveToInbox = "Save to Inbox (Move later)",
+                viewTiles = "Tiles (3-Col)",
+                viewLargeTiles = "Large Tiles (2-Col)",
+                viewList = "Detailed List",
+                viewCompact = "Compact List",
+                viewBoard = "Status Board",
+                customIconFromGallery = "Pick Custom Image from Gallery",
+                openExternalApp = "Open in External App"
             )
         }
     }

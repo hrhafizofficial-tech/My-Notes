@@ -55,7 +55,8 @@ fun NoteEditorScreen(
     noteId: String?,
     parentType: String,
     parentId: String,
-    onNavigateBack: () -> Unit
+    onNavigateBack: () -> Unit,
+    onOpenNoteImage: ((String, String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -502,7 +503,8 @@ fun NoteEditorScreen(
                                         if (idx == blockIndex) block.copy(checked = newChecked) else block
                                     }
                                     viewModel.onBodyChanged(RichNoteParser.toMarkup(doc.copy(blocks = updatedBlocks)))
-                                }
+                                },
+                                onOpenImage = onOpenNoteImage
                             )
                         } else {
                             if (bodyFieldValue.text.isEmpty()) {

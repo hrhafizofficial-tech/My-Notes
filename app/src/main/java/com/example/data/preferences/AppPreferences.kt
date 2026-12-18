@@ -33,7 +33,8 @@ enum class ThemePreset(val labelEn: String, val labelBn: String, val primaryHex:
 enum class AppearanceMode { SYSTEM, LIGHT, DARK }
 enum class CategoryIconStyle { FILLED, OUTLINED, TONAL }
 enum class AppLanguage { BN, EN }
-enum class TaskViewMode { CARD, LIST }
+enum class TaskViewMode { CARD, GRID, LIST, BOARD }
+enum class CategoryViewMode { GRID_3, GRID_2, LIST, COMPACT }
 
 data class UserPreferencesState(
     val themePreset: ThemePreset = ThemePreset.OCEAN_BLUE,
@@ -42,6 +43,7 @@ data class UserPreferencesState(
     val iconStyle: CategoryIconStyle = CategoryIconStyle.FILLED,
     val language: AppLanguage = AppLanguage.BN,
     val taskViewMode: TaskViewMode = TaskViewMode.CARD,
+    val categoryViewMode: CategoryViewMode = CategoryViewMode.GRID_3,
     val syncTextOnMobileData: Boolean = true,
     val uploadFilesOnMobileData: Boolean = false,
     val wifiPreferred: Boolean = true,
@@ -50,7 +52,7 @@ data class UserPreferencesState(
     val backupEncryptionEnabled: Boolean = true,
     val lastBackupAt: Long = 0L,
     val notificationsEnabled: Boolean = true,
-    val openExternalAlwaysForPdfAndImages: Boolean = true,
+    val openExternalAlwaysForPdfAndImages: Boolean = false,
     val pinEnabled: Boolean = false,
     val lockTimeoutSeconds: Int = 60,
     val failedPinAttempts: Int = 0,
@@ -91,6 +93,7 @@ class AppPreferences(
         val ICON_STYLE = stringPreferencesKey("icon_style")
         val LANGUAGE = stringPreferencesKey("language")
         val TASK_VIEW_MODE = stringPreferencesKey("task_view_mode")
+        val CATEGORY_VIEW_MODE = stringPreferencesKey("category_view_mode")
         val SYNC_TEXT_MOBILE = booleanPreferencesKey("sync_text_mobile")
         val UPLOAD_FILES_MOBILE = booleanPreferencesKey("upload_files_mobile")
         val WIFI_PREFERRED = booleanPreferencesKey("wifi_preferred")
@@ -150,6 +153,8 @@ class AppPreferences(
                 .getOrDefault(AppLanguage.BN),
             taskViewMode = runCatching { TaskViewMode.valueOf(prefs[Keys.TASK_VIEW_MODE] ?: "CARD") }
                 .getOrDefault(TaskViewMode.CARD),
+            categoryViewMode = runCatching { CategoryViewMode.valueOf(prefs[Keys.CATEGORY_VIEW_MODE] ?: "GRID_3") }
+                .getOrDefault(CategoryViewMode.GRID_3),
             syncTextOnMobileData = prefs[Keys.SYNC_TEXT_MOBILE] ?: true,
             uploadFilesOnMobileData = prefs[Keys.UPLOAD_FILES_MOBILE] ?: false,
             wifiPreferred = prefs[Keys.WIFI_PREFERRED] ?: true,
@@ -158,7 +163,7 @@ class AppPreferences(
             backupEncryptionEnabled = prefs[Keys.BACKUP_ENCRYPTION] ?: true,
             lastBackupAt = prefs[Keys.LAST_BACKUP_AT] ?: 0L,
             notificationsEnabled = prefs[Keys.NOTIFICATIONS_ENABLED] ?: true,
-            openExternalAlwaysForPdfAndImages = prefs[Keys.EXTERNAL_PDF_IMAGE] ?: true,
+            openExternalAlwaysForPdfAndImages = prefs[Keys.EXTERNAL_PDF_IMAGE] ?: false,
             pinEnabled = prefs[Keys.PIN_ENABLED] ?: false,
             lockTimeoutSeconds = prefs[Keys.LOCK_TIMEOUT_SEC] ?: 60,
             failedPinAttempts = prefs[Keys.FAILED_PIN_ATTEMPTS] ?: 0,
@@ -220,6 +225,10 @@ class AppPreferences(
 
     suspend fun updateTaskViewMode(mode: TaskViewMode) {
         context.dataStore.edit { it[Keys.TASK_VIEW_MODE] = mode.name }
+    }
+
+    suspend fun updateCategoryViewMode(mode: CategoryViewMode) {
+        context.dataStore.edit { it[Keys.CATEGORY_VIEW_MODE] = mode.name }
     }
 
     suspend fun updateSyncPreferences(

@@ -1,6 +1,8 @@
 package com.example
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Looper
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -10,8 +12,10 @@ import com.example.data.drive.DriveApiClient
 import com.example.data.drive.EncryptedBackupPackage
 import com.example.data.drive.SharedDataSnapshot
 import com.example.data.files.FileVaultManager
+import com.example.data.files.NoteBundleManager
 import com.example.data.local.AppDatabase
 import com.example.data.local.entity.CategoryEntity
+import com.example.data.local.entity.NoteEntity
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
@@ -19,14 +23,24 @@ import androidx.compose.ui.text.input.TextFieldValue
 import com.example.core.AppContainer
 import com.example.data.drive.DriveAuthManager
 import com.example.data.local.entity.ParentType
+import com.example.data.local.entity.TaskEntity
 import com.example.data.preferences.AppPreferences
+import com.example.data.preferences.CategoryViewMode
+import com.example.data.preferences.TaskViewMode
 import com.example.security.CryptoManager
+import com.example.ui.components.CategoryIcons
 import com.example.ui.components.EditorLineKind
 import com.example.ui.components.InlineStyleKind
 import com.example.ui.components.RichEditorState
 import com.example.ui.components.WysiwygListVisualTransformation
+import com.example.ui.components.RichNoteBlock
+import com.example.ui.components.RichNoteDocument
+import com.example.ui.components.RichNoteParser
 import com.example.ui.viewmodel.LocalSaveStatus
+import com.example.ui.viewmodel.MainViewModel
 import com.example.ui.viewmodel.NoteEditorViewModel
+import com.example.ui.viewmodel.ShareTargetMode
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -311,5 +325,370 @@ class InvestigationProSecurityAndSyncTest {
         assertTrue(formatted.contains("3A:9D:1F:2D"))
         assertTrue(formatted.contains(context.packageName))
         assertTrue(formatted.contains("180764377127-ap25ln8j3obq16t37qhpag3tltnk36fv.apps.googleusercontent.com"))
+    }
+
+    @Test
+    fun `portable bundle export and smart auto import matches existing and creates missing categories with embedded images`() = runBlocking {
+        val bundleManager = NoteBundleManager(context, db, fileVault, crypto)
+
+        val imgDir = File(context.filesDir, "note_images").apply { mkdirs() }
+        val localImg = File(imgDir, "evidence_bundle_test.jpg").apply {
+            writeBytes(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 5, 6, 7))
+        }
+
+        val catMatch = CategoryEntity("c1", 1, "তদন্ত", iconName = "Search", colorHex = 0xFF00796B, createdAt = 100L, updatedAt = 100L)
+        val catNew = CategoryEntity("c2", 2, "আইন", iconName = "Gavel", colorHex = 0xFF142B4F, createdAt = 100L, updatedAt = 100L)
+        db.categoryDao().upsertAll(listOf(catMatch, catNew))
+
+        val doc1 = RichNoteDocument(
+            listOf(
+                RichNoteBlock("PARAGRAPH", "Spot inspection notes"),
+                RichNoteBlock("IMAGE", text = "Evidence", url = localImg.absolutePath)
+            )
+        )
+        val body1 = RichNoteParser.encode(doc1)
+        val note1 = NoteEntity(
+            id = "n1",
+            parentType = ParentType.CATEGORY.name,
+            parentId = catMatch.id,
+            title = "Inspection 1",
+            bodyJson = body1,
+            plainTextPreview = RichNoteParser.toPlainPreview(doc1),
+            createdAt = 100L,
+            updatedAt = 200L
+        )
+        val doc2 = RichNoteDocument(listOf(RichNoteBlock("PARAGRAPH", "Section 302 reference")))
+        val body2 = RichNoteParser.encode(doc2)
+        val note2 = NoteEntity(
+            id = "n2",
+            parentType = ParentType.CATEGORY.name,
+            parentId = catNew.id,
+            title = "Law Memo",
+            bodyJson = body2,
+            plainTextPreview = RichNoteParser.toPlainPreview(doc2),
+            createdAt = 100L,
+            updatedAt = 200L
+        )
+        db.noteDao().upsertAll(listOf(note1, note2))
+
+        val exportRes = bundleManager.exportNotesBundle(listOf(note1, note2), emptyList(), "TwoNotes")
+        assertTrue(exportRes.isSuccess)
+        val zipFile = exportRes.getOrThrow()
+        assertTrue(zipFile.exists())
+
+        // Simulate second phone: keep ONLY matching "তদন্ত" category with a different ID, remove "আইন" and notes + original image
+        db.noteDao().clearAll()
+        db.categoryDao().clearAll()
+        localImg.delete()
+        val phone2ExistingCat = CategoryEntity("phone2-cat-1", 1, "তদন্ত", iconName = "Search", colorHex = 0xFF00796B, createdAt = 500L, updatedAt = 500L)
+        db.categoryDao().upsert(phone2ExistingCat)
+
+        val zipUri = Uri.fromFile(zipFile)
+        assertTrue(bundleManager.isPortableBundleUri(zipUri))
+        val inspect = bundleManager.inspectBundleFromUri(zipUri).getOrThrow()
+        assertTrue("তদন্ত" in inspect.matchedCategoryNames)
+        assertTrue("আইন" in inspect.newCategoryNames)
+
+        val importResult = bundleManager.importBundleFromUri(zipUri, overrideCategoryId = null).getOrThrow()
+        assertEquals(2, importResult.importedNotesCount)
+        assertEquals(1, importResult.createdCategoriesCount)
+        assertEquals(1, importResult.matchedCategoriesCount)
+
+        val activeCats = db.categoryDao().getAllActiveSync()
+        assertEquals(2, activeCats.size)
+        val autoCreatedLawCat = activeCats.first { it.name == "আইন" }
+        assertEquals("Gavel", autoCreatedLawCat.iconName)
+
+        val importedNote1 = db.noteDao().getAllActiveSync().first { it.title == "Inspection 1" }
+        assertEquals(phone2ExistingCat.id, importedNote1.parentId)
+        val extractedImgUrl = RichNoteParser.decode(importedNote1.bodyJson).blocks.first { it.type == "IMAGE" }.url
+        assertTrue(File(extractedImgUrl).exists())
+
+        val importedNote2 = db.noteDao().getAllActiveSync().first { it.title == "Law Memo" }
+        assertEquals(autoCreatedLawCat.id, importedNote2.parentId)
+
+        // Second import of identical bundle skips duplicates cleanly
+        val repeatImport = bundleManager.importBundleFromUri(zipUri, overrideCategoryId = null).getOrThrow()
+        assertEquals(0, repeatImport.importedNotesCount)
+        assertEquals(2, repeatImport.skippedDuplicateNotesCount)
+    }
+
+    @Test
+    fun `incoming share saves image to inbox and moves image into target note cleanly`() = runBlocking {
+        val container = AppContainer(context)
+        container.db.noteDao().clearAll()
+        container.db.vaultFileDao().clearAll()
+        container.db.categoryDao().clearAll()
+
+        val targetCat = CategoryEntity("cat-dest", 1, "Case Files", createdAt = 100L, updatedAt = 100L)
+        val targetNote = NoteEntity(
+            id = "note-dest",
+            parentType = ParentType.CATEGORY.name,
+            parentId = targetCat.id,
+            title = "Main Note",
+            bodyJson = RichNoteParser.encode(RichNoteDocument(listOf(RichNoteBlock("PARAGRAPH", "Initial text")))),
+            plainTextPreview = "Initial text",
+            createdAt = 100L,
+            updatedAt = 100L
+        )
+        container.db.categoryDao().upsert(targetCat)
+        container.db.noteDao().upsert(targetNote)
+
+        val sharedTemp = File(context.cacheDir, "gallery_shared_pic.jpg").apply {
+            writeBytes(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 9, 8, 7))
+        }
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "image/jpeg"
+            putExtra(Intent.EXTRA_STREAM, Uri.fromFile(sharedTemp))
+        }
+
+        val vm = MainViewModel(container)
+        vm.handleIncomingIntent(shareIntent)
+
+        val waitShareDeadline = System.currentTimeMillis() + 3000L
+        while (vm.pendingShareRequest.value == null && System.currentTimeMillis() < waitShareDeadline) {
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
+            Thread.sleep(25)
+        }
+        val req = vm.pendingShareRequest.value
+        assertNotNull(req)
+
+        // Save to Inbox as a Vault file (to move later)
+        vm.saveIncomingShare(req!!, ShareTargetMode.INBOX, null, saveImagesAsNote = false)
+        val waitInboxDeadline = System.currentTimeMillis() + 3000L
+        while (container.db.vaultFileDao().getAllActiveSync().isEmpty() && System.currentTimeMillis() < waitInboxDeadline) {
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
+            Thread.sleep(25)
+        }
+        val inboxFiles = container.db.vaultFileDao().getAllActiveSync()
+        assertEquals(1, inboxFiles.size)
+        val savedFile = inboxFiles.first()
+        assertEquals(MainViewModel.INBOX_CATEGORY_ID, savedFile.parentId)
+
+        // Now move that image from Inbox into Main Note and remove from Files tab
+        vm.attachVaultImageToNote(
+            file = savedFile,
+            targetNote = targetNote,
+            fallbackParentType = ParentType.CATEGORY,
+            fallbackParentId = targetCat.id,
+            newNoteTitle = "",
+            removeFromVault = true
+        )
+        val waitMoveDeadline = System.currentTimeMillis() + 3000L
+        while (container.db.vaultFileDao().getAllActiveSync().isNotEmpty() && System.currentTimeMillis() < waitMoveDeadline) {
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
+            Thread.sleep(25)
+        }
+
+        assertTrue(container.db.vaultFileDao().getAllActiveSync().isEmpty())
+        val updatedNote = container.db.noteDao().getById(targetNote.id)!!
+        val blocks = RichNoteParser.decode(updatedNote.bodyJson).blocks
+        assertTrue(blocks.any { it.type == "IMAGE" && File(it.url).exists() })
+    }
+
+    @Test
+    fun `action view imports portable task bundle and share to existing note appends text and image`() = runBlocking {
+        val container = AppContainer(context)
+        container.db.noteDao().clearAll()
+        container.db.vaultFileDao().clearAll()
+        container.db.taskDao().clearAll()
+        container.db.categoryDao().clearAll()
+
+        val cat = CategoryEntity("c-task", 1, "তদন্ত", iconName = "Search", colorHex = 0xFF00796B, createdAt = 100L, updatedAt = 100L)
+        val task = TaskEntity("t-1", "Field Visit", "Inspect site", startDate = 100L, categoryId = cat.id, createdAt = 100L, updatedAt = 100L)
+        val doc = RichNoteDocument(listOf(RichNoteBlock("PARAGRAPH", "Initial finding")))
+        val taskNote = NoteEntity(
+            id = "tn-1",
+            parentType = ParentType.TASK.name,
+            parentId = task.id,
+            title = "Site Report",
+            bodyJson = RichNoteParser.encode(doc),
+            plainTextPreview = "Initial finding",
+            createdAt = 100L,
+            updatedAt = 100L
+        )
+        container.db.categoryDao().upsert(cat)
+        container.db.taskDao().upsert(task)
+        container.db.noteDao().upsert(taskNote)
+
+        val zipFile = container.noteBundleManager.exportNotesBundle(listOf(taskNote), emptyList(), "TaskExport").getOrThrow()
+
+        // Wipe phone 2 completely and open via ACTION_VIEW intent
+        container.db.noteDao().clearAll()
+        container.db.taskDao().clearAll()
+        container.db.categoryDao().clearAll()
+
+        val vm = MainViewModel(container)
+        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(Uri.fromFile(zipFile), "application/zip")
+        }
+        vm.handleIncomingIntent(viewIntent)
+
+        val inspectDeadline = System.currentTimeMillis() + 3000L
+        while (vm.pendingBundleImport.value == null && System.currentTimeMillis() < inspectDeadline) {
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
+            Thread.sleep(25)
+        }
+        val pendingImport = vm.pendingBundleImport.value
+        assertNotNull(pendingImport)
+
+        var importDoneCatId: String? = null
+        var imported = false
+        vm.confirmImportBundle(pendingImport!!.first, overrideCategoryId = null) { cid ->
+            importDoneCatId = cid
+            imported = true
+        }
+        val importDeadline = System.currentTimeMillis() + 4000L
+        while (!imported && System.currentTimeMillis() < importDeadline) {
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
+            Thread.sleep(25)
+        }
+        assertTrue(imported)
+        assertNotNull(importDoneCatId)
+
+        val importedCat = container.db.categoryDao().getAllActiveSync().first { it.name == "তদন্ত" }
+        val importedTask = container.db.taskDao().getAllActiveSync().first { it.title == "Field Visit" }
+        assertEquals(importedCat.id, importedTask.categoryId)
+        val importedTaskNote = container.db.noteDao().getAllActiveSync().first { it.title == "Site Report" }
+        assertEquals(ParentType.TASK.name, importedTaskNote.parentType)
+        assertEquals(importedTask.id, importedTaskNote.parentId)
+
+        // Test sharing photo + text directly into an EXISTING_NOTE
+        val sharedPic = File(context.cacheDir, "append_pic.jpg").apply {
+            writeBytes(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 3, 2, 1))
+        }
+        vm.saveIncomingShare(
+            request = com.example.ui.viewmodel.IncomingShareRequest(
+                text = "Appended witness statement",
+                subject = null,
+                uris = listOf(Uri.fromFile(sharedPic))
+            ),
+            targetMode = ShareTargetMode.EXISTING_NOTE,
+            targetId = importedTaskNote.id,
+            saveImagesAsNote = true
+        )
+
+        val appendDeadline = System.currentTimeMillis() + 3000L
+        while (RichNoteParser.decode(container.db.noteDao().getById(importedTaskNote.id)!!.bodyJson).blocks.size < 3 &&
+            System.currentTimeMillis() < appendDeadline
+        ) {
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
+            Thread.sleep(25)
+        }
+        val appendedBlocks = RichNoteParser.decode(container.db.noteDao().getById(importedTaskNote.id)!!.bodyJson).blocks
+        assertTrue(appendedBlocks.any { it.type == "PARAGRAPH" && it.text.contains("Appended witness statement") })
+        assertTrue(appendedBlocks.any { it.type == "IMAGE" && File(it.url).exists() })
+    }
+
+    @Test
+    fun `in app media viewer opens images and pdfs cleanly even with fallback mimeType`() = runBlocking {
+        val container = AppContainer(context)
+        val vm = MainViewModel(container)
+
+        val pdfFile = File(context.filesDir, "sample_report.pdf").apply {
+            writeBytes("%PDF-1.4\n%Test\n".toByteArray())
+        }
+        val imgFile = File(context.filesDir, "sample_photo.png").apply {
+            writeBytes(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A))
+        }
+
+        val pdfEntity = com.example.data.local.entity.VaultFileEntity(
+            id = "vf-pdf-1",
+            parentType = ParentType.CATEGORY.name,
+            parentId = "c1",
+            parentNumber = 1,
+            parentName = "Case",
+            userBaseName = "Report",
+            serialNumber = 1,
+            originalFilename = "sample_report.pdf",
+            displayName = "Report.pdf",
+            storageName = "01-Case-Report-01.pdf",
+            extension = "pdf",
+            mimeType = "application/octet-stream",
+            sizeBytes = pdfFile.length(),
+            localPath = pdfFile.absolutePath,
+            createdAt = 100L,
+            updatedAt = 100L
+        )
+        val imgEntity = pdfEntity.copy(
+            id = "vf-img-1",
+            userBaseName = "Photo",
+            originalFilename = "sample_photo.png",
+            displayName = "Photo.png",
+            storageName = "01-Case-Photo-01.png",
+            extension = "png",
+            mimeType = "application/octet-stream",
+            sizeBytes = imgFile.length(),
+            localPath = imgFile.absolutePath
+        )
+
+        assertEquals("application/pdf", container.fileVaultManager.resolveEffectiveMimeType(pdfEntity))
+        assertTrue(container.fileVaultManager.isPdfFile(pdfEntity))
+        assertEquals("image/png", container.fileVaultManager.resolveEffectiveMimeType(imgEntity))
+        assertTrue(container.fileVaultManager.isImageFile(imgEntity))
+
+        vm.openOrDownloadFile(pdfEntity)
+        val pdfViewer = vm.activeMediaViewer.value
+        assertNotNull(pdfViewer)
+        assertTrue(pdfViewer!!.isPdf)
+        assertEquals(pdfFile.absolutePath, pdfViewer.localPath)
+
+        vm.dismissMediaViewer()
+        assertNull(vm.activeMediaViewer.value)
+
+        vm.openOrDownloadFile(imgEntity)
+        val imgViewer = vm.activeMediaViewer.value
+        assertNotNull(imgViewer)
+        assertFalse(imgViewer!!.isPdf)
+        assertEquals(imgFile.absolutePath, imgViewer.localPath)
+
+        vm.openNoteImageInViewer(imgFile.absolutePath, "Inline Photo")
+        assertEquals("Inline Photo", vm.activeMediaViewer.value?.title)
+    }
+
+    @Test
+    fun `custom category icon import stores local png and category task view modes persist cleanly`() = runBlocking {
+        val container = AppContainer(context)
+        container.db.categoryDao().clearAll()
+        val vm = MainViewModel(container)
+
+        // Starter categories should NOT exist automatically
+        assertTrue(container.db.categoryDao().getAllActiveSync().isEmpty())
+
+        // Create a real PNG image and import as custom category icon
+        val srcPng = File(context.cacheDir, "custom_cat_icon_src.png")
+        val bmp = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888)
+        srcPng.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        bmp.recycle()
+
+        val iconKey = vm.importCategoryIconFromUri(Uri.fromFile(srcPng))
+        assertNotNull(iconKey)
+        assertTrue(iconKey!!.startsWith(CategoryIcons.CUSTOM_IMAGE_PREFIX))
+        val fname = iconKey.removePrefix(CategoryIcons.CUSTOM_IMAGE_PREFIX)
+        val storedFile = File(File(context.filesDir, "category_icons"), fname)
+        assertTrue(storedFile.exists())
+
+        // Emoji key detection works cleanly
+        val emojiKey = "${CategoryIcons.EMOJI_PREFIX}🔎"
+        assertEquals("🔎", emojiKey.removePrefix(CategoryIcons.EMOJI_PREFIX))
+
+        // Persist CategoryViewMode & TaskViewMode
+        vm.updateCategoryViewMode(CategoryViewMode.LIST)
+        vm.updateTaskViewMode(TaskViewMode.BOARD)
+
+        val deadline = System.currentTimeMillis() + 3000L
+        var persisted = container.preferences.stateFlow.first()
+        while (
+            (persisted.categoryViewMode != CategoryViewMode.LIST ||
+                persisted.taskViewMode != TaskViewMode.BOARD) &&
+            System.currentTimeMillis() < deadline
+        ) {
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
+            kotlinx.coroutines.delay(25)
+            persisted = container.preferences.stateFlow.first()
+        }
+        assertEquals(CategoryViewMode.LIST, persisted.categoryViewMode)
+        assertEquals(TaskViewMode.BOARD, persisted.taskViewMode)
+        assertFalse(persisted.openExternalAlwaysForPdfAndImages)
     }
 }

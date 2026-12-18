@@ -78,21 +78,47 @@ class FileVaultManager(
     }
 
     fun inspectUriMeta(uri: Uri): Triple<String, Long, String> {
-        var displayName = "file"
+        var displayName = ""
         var size = 0L
-        context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-            val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
-            if (cursor.moveToFirst()) {
-                if (nameIdx >= 0) displayName = cursor.getString(nameIdx) ?: "file"
-                if (sizeIdx >= 0) size = cursor.getLong(sizeIdx)
+        runCatching {
+            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (cursor.moveToFirst()) {
+                    if (nameIdx >= 0) displayName = cursor.getString(nameIdx).orEmpty()
+                    if (sizeIdx >= 0) size = cursor.getLong(sizeIdx)
+                }
             }
         }
+        if (displayName.isBlank()) {
+            displayName = uri.lastPathSegment?.substringAfterLast('/')?.trim().orEmpty()
+        }
+        if (size <= 0L && uri.scheme == "file") {
+            uri.path?.let { p ->
+                val f = File(p)
+                if (f.exists()) size = f.length()
+            }
+        }
+        val rawExt = displayName.substringAfterLast('.', "")
         val mime = context.contentResolver.getType(uri)
             ?: MimeTypeMap.getSingleton()
-                .getMimeTypeFromExtension(displayName.substringAfterLast('.', "").lowercase())
+                .getMimeTypeFromExtension(rawExt.lowercase())
             ?: "application/octet-stream"
-        return Triple(displayName, size, mime)
+        val resolvedExt = rawExt.ifBlank {
+            MimeTypeMap.getSingleton().getExtensionFromMimeType(mime).orEmpty()
+        }
+        val baseFallback = when {
+            mime.startsWith("image/") -> "Photo"
+            mime.startsWith("video/") -> "Video"
+            else -> "file"
+        }
+        val normalizedName = when {
+            displayName.isBlank() && resolvedExt.isNotBlank() -> "$baseFallback.$resolvedExt"
+            displayName.isBlank() -> baseFallback
+            rawExt.isBlank() && resolvedExt.isNotBlank() -> "$displayName.$resolvedExt"
+            else -> displayName
+        }
+        return Triple(normalizedName, size, mime)
     }
 
     suspend fun importFileFromUri(
@@ -308,6 +334,70 @@ class FileVaultManager(
         updated
     }
 
+    suspend fun moveFileToParent(
+        file: VaultFileEntity,
+        newParentType: ParentType,
+        newParentId: String,
+        newParentNumber: Int,
+        newParentName: String
+    ): VaultFileEntity = withContext(Dispatchers.IO) {
+        val serial = db.vaultFileDao().getMaxSerialForBase(newParentId, file.userBaseName) + 1
+        val newStorageName = buildStorageName(newParentNumber, newParentName, file.userBaseName, serial, file.extension)
+
+        var newLocalPath = file.localPath
+        if (file.localPath != null) {
+            val oldLocal = File(file.localPath)
+            if (oldLocal.exists()) {
+                val target = File(oldLocal.parentFile, "${file.id}-$newStorageName")
+                if (oldLocal.renameTo(target)) {
+                    newLocalPath = target.absolutePath
+                }
+            }
+        }
+
+        val now = System.currentTimeMillis()
+        val updated = file.copy(
+            parentType = newParentType.name,
+            parentId = newParentId,
+            parentNumber = newParentNumber,
+            parentName = newParentName,
+            serialNumber = serial,
+            storageName = newStorageName,
+            localPath = newLocalPath,
+            updatedAt = now,
+            version = file.version + 1
+        )
+        db.vaultFileDao().upsert(updated)
+        if (updated.driveFileId != null) {
+            db.syncQueueDao().enqueue(
+                SyncQueueEntity(
+                    id = UUID.randomUUID().toString(),
+                    entityType = "FILE",
+                    entityId = updated.id,
+                    operation = "RENAME_FILE",
+                    idempotencyKey = "move-${updated.id}-v${updated.version}",
+                    createdAt = now,
+                    updatedAt = now
+                )
+            )
+        }
+        updated
+    }
+
+    suspend fun copyVaultImageToNoteImageFile(file: VaultFileEntity): Result<File> = withContext(Dispatchers.IO) {
+        try {
+            val src = file.localPath?.let { File(it) }?.takeIf { it.exists() && it.isFile }
+                ?: return@withContext Result.failure(IllegalStateException("Download or keep a local copy of this image first"))
+            val dir = File(context.filesDir, "note_images").apply { mkdirs() }
+            val ext = file.extension.ifBlank { "jpg" }
+            val dest = File(dir, "img_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}.$ext")
+            src.copyTo(dest, overwrite = true)
+            Result.success(dest)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     suspend fun updateFileDescription(file: VaultFileEntity, newDesc: String): VaultFileEntity {
         val updated = file.copy(
             description = newDesc,
@@ -379,32 +469,55 @@ class FileVaultManager(
         )
     }
 
+    fun resolveEffectiveMimeType(file: VaultFileEntity): String {
+        val raw = file.mimeType.trim()
+        if (raw.isNotBlank() && raw != "application/octet-stream" && raw != "*/*") {
+            return raw
+        }
+        val ext = file.extension.ifBlank { file.displayName.substringAfterLast('.', "") }.lowercase()
+        return when (ext) {
+            "pdf" -> "application/pdf"
+            "jpg", "jpeg" -> "image/jpeg"
+            "png" -> "image/png"
+            "webp" -> "image/webp"
+            "gif" -> "image/gif"
+            "bmp" -> "image/bmp"
+            else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
+        }
+    }
+
+    fun isImageFile(file: VaultFileEntity): Boolean {
+        val mime = resolveEffectiveMimeType(file)
+        val ext = file.extension.ifBlank { file.displayName.substringAfterLast('.', "") }.lowercase()
+        return mime.startsWith("image/") || ext in listOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic")
+    }
+
+    fun isPdfFile(file: VaultFileEntity): Boolean {
+        val mime = resolveEffectiveMimeType(file)
+        val ext = file.extension.ifBlank { file.displayName.substringAfterLast('.', "") }.lowercase()
+        return mime == "application/pdf" || ext == "pdf"
+    }
+
     fun openFileInExternalApp(file: VaultFileEntity): Result<Unit> {
         val path = file.localPath ?: return Result.failure(IllegalStateException("File is cloud-only. Download first."))
         val localFile = File(path)
         if (!localFile.exists()) return Result.failure(IllegalStateException("Local file missing"))
+        val mime = resolveEffectiveMimeType(file)
         val uri = getFileUriForExternal(localFile)
-        val mime = file.mimeType.ifBlank { "*/*" }
         val viewIntent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, mime)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         return try {
-            val isPdfOrImage = mime == "application/pdf" || mime.startsWith("image/")
-            if (isPdfOrImage) {
-                val chooser = Intent.createChooser(viewIntent, "Open ${file.displayName}").apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(chooser)
-            } else {
-                val chooser = Intent.createChooser(viewIntent, "Open with").apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(chooser)
+            val chooser = Intent.createChooser(viewIntent, "Open ${file.displayName}").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
+            context.startActivity(chooser)
             Result.success(Unit)
         } catch (_: ActivityNotFoundException) {
             Result.failure(IllegalStateException("No compatible app installed on this device to open .${file.extension.ifBlank { "file" }} files. You can still share or save it to device storage."))
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(e.message ?: "Unable to launch external viewer"))
         }
     }
 

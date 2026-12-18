@@ -6,6 +6,7 @@ import android.app.TimePickerDialog
 import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -13,6 +14,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -43,7 +47,7 @@ import com.example.core.DateFormatters
 import com.example.data.local.entity.*
 import com.example.data.preferences.CategoryIconStyle
 import com.example.data.preferences.TaskViewMode
-import com.example.ui.components.CategoryIcons
+import com.example.ui.components.CategoryIconBadge
 import com.example.ui.theme.*
 import java.io.File
 import java.text.SimpleDateFormat
@@ -76,6 +80,7 @@ fun TaskListScreen(
     var activeFilter by remember { mutableStateOf(TaskFilter.ALL) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
+    var showViewMenu by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
 
     val now = remember { System.currentTimeMillis() }
@@ -129,18 +134,58 @@ fun TaskListScreen(
                 color = Color.White
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(
-                    onClick = {
-                        val next = if (viewMode == TaskViewMode.CARD) TaskViewMode.LIST else TaskViewMode.CARD
-                        onToggleViewMode(next)
-                    },
-                    modifier = Modifier.testTag("tasks_view_toggle_btn")
-                ) {
-                    Icon(
-                        imageVector = if (viewMode == TaskViewMode.CARD) Icons.Filled.Menu else Icons.Filled.GridView,
-                        contentDescription = "Switch View Mode",
-                        tint = Color.White
-                    )
+                Box {
+                    IconButton(
+                        onClick = { showViewMenu = true },
+                        modifier = Modifier.testTag("tasks_view_toggle_btn")
+                    ) {
+                        val icon = when (viewMode) {
+                            TaskViewMode.CARD -> Icons.Filled.ViewAgenda
+                            TaskViewMode.GRID -> Icons.Filled.GridView
+                            TaskViewMode.LIST -> Icons.Filled.ViewList
+                            TaskViewMode.BOARD -> Icons.Filled.ViewKanban
+                        }
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = "Switch View Mode",
+                            tint = Color.White
+                        )
+                    }
+                    DropdownMenu(expanded = showViewMenu, onDismissRequest = { showViewMenu = false }) {
+                        listOf(
+                            Triple(TaskViewMode.CARD, strings.viewList, Icons.Filled.ViewAgenda),
+                            Triple(TaskViewMode.GRID, strings.viewLargeTiles, Icons.Filled.GridView),
+                            Triple(TaskViewMode.LIST, strings.viewCompact, Icons.Filled.ViewList),
+                            Triple(TaskViewMode.BOARD, strings.viewBoard, Icons.Filled.ViewKanban)
+                        ).forEach { (mode, label, icon) ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        label,
+                                        fontWeight = if (viewMode == mode) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (viewMode == mode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        icon,
+                                        contentDescription = null,
+                                        tint = if (viewMode == mode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
+                                trailingIcon = {
+                                    if (viewMode == mode) {
+                                        Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    }
+                                },
+                                onClick = {
+                                    showViewMenu = false
+                                    onToggleViewMode(mode)
+                                },
+                                modifier = Modifier.testTag("tasks_view_opt_${mode.name}")
+                            )
+                        }
+                    }
                 }
                 IconButton(
                     onClick = {
@@ -256,39 +301,104 @@ fun TaskListScreen(
                         Text(strings.noResults, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-            } else if (viewMode == TaskViewMode.CARD) {
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    contentPadding = PaddingValues(bottom = 24.dp)
-                ) {
-                    items(filteredTasks, key = { it.id }) { task ->
-                        val cat = task.categoryId?.let { categoryMap[it] }
-                        val overdue = isOverdue(task)
-                        TaskCardRow(strings, task, cat, overdue) { onOpenTask(task.id) }
-                    }
-                }
             } else {
-                // Compact List View inside a single unified white divider card (Page 7)
-                LazyColumn(
-                    contentPadding = PaddingValues(bottom = 24.dp)
-                ) {
-                    item {
-                        Card(
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-                            modifier = Modifier.fillMaxWidth()
+                when (viewMode) {
+                    TaskViewMode.CARD -> {
+                        LazyColumn(
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            contentPadding = PaddingValues(bottom = 24.dp)
                         ) {
-                            Column {
-                                filteredTasks.forEachIndexed { idx, task ->
+                            items(filteredTasks, key = { it.id }) { task ->
+                                val cat = task.categoryId?.let { categoryMap[it] }
+                                val overdue = isOverdue(task)
+                                TaskCardRow(strings, task, cat, overdue) { onOpenTask(task.id) }
+                            }
+                        }
+                    }
+
+                    TaskViewMode.GRID -> {
+                        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                            val columns = if (maxWidth >= 600.dp) 3 else 2
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(columns),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                contentPadding = PaddingValues(bottom = 24.dp)
+                            ) {
+                                gridItems(filteredTasks, key = { it.id }) { task ->
                                     val cat = task.categoryId?.let { categoryMap[it] }
                                     val overdue = isOverdue(task)
-                                    TaskCompactListRow(strings, task, cat?.name, overdue) { onOpenTask(task.id) }
-                                    if (idx < filteredTasks.lastIndex) {
-                                        HorizontalDivider(
-                                            modifier = Modifier.padding(horizontal = 14.dp),
-                                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
-                                        )
+                                    TaskGridTileCard(strings, task, cat, overdue) { onOpenTask(task.id) }
+                                }
+                            }
+                        }
+                    }
+
+                    TaskViewMode.LIST -> {
+                        LazyColumn(
+                            contentPadding = PaddingValues(bottom = 24.dp)
+                        ) {
+                            item {
+                                Card(
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column {
+                                        filteredTasks.forEachIndexed { idx, task ->
+                                            val cat = task.categoryId?.let { categoryMap[it] }
+                                            val overdue = isOverdue(task)
+                                            TaskCompactListRow(strings, task, cat?.name, overdue) { onOpenTask(task.id) }
+                                            if (idx < filteredTasks.lastIndex) {
+                                                HorizontalDivider(
+                                                    modifier = Modifier.padding(horizontal = 14.dp),
+                                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    TaskViewMode.BOARD -> {
+                        val statusOrder = listOf(
+                            TaskStatus.IN_PROGRESS,
+                            TaskStatus.PENDING,
+                            TaskStatus.NOT_STARTED,
+                            TaskStatus.COMPLETED
+                        )
+                        LazyColumn(
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            contentPadding = PaddingValues(bottom = 24.dp)
+                        ) {
+                            statusOrder.forEach { st ->
+                                val group = filteredTasks.filter { it.status == st.name }
+                                if (group.isNotEmpty()) {
+                                    item(key = "board_hdr_${st.name}") {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.padding(top = 4.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(10.dp)
+                                                    .clip(CircleShape)
+                                                    .background(statusColorFor(st.name, false))
+                                            )
+                                            Text(
+                                                text = "${strings.taskStatusLabel(st.name)} (${group.size})",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                    items(group, key = { "board_${it.id}" }) { task ->
+                                        val cat = task.categoryId?.let { categoryMap[it] }
+                                        TaskCardRow(strings, task, cat, isOverdue(task)) { onOpenTask(task.id) }
                                     }
                                 }
                             }
@@ -458,6 +568,75 @@ private fun TaskCardRow(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TaskGridTileCard(
+    strings: AppStrings,
+    task: TaskEntity,
+    category: CategoryEntity?,
+    overdue: Boolean,
+    onClick: () -> Unit
+) {
+    val badgeBg = statusContainerColorFor(task.status, overdue)
+    val badgeFg = statusContentColorFor(task.status, overdue)
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(
+            1.dp,
+            if (overdue) StatusOverdue.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .testTag("task_tile_${task.id}")
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Surface(shape = RoundedCornerShape(50), color = badgeBg) {
+                Text(
+                    text = if (overdue) strings.overdue else strings.taskStatusLabel(task.status),
+                    color = badgeFg,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
+            Text(
+                text = task.title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (task.deadline != null) {
+                Text(
+                    text = DateFormatters.formatShortDate(task.deadline),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (overdue) StatusOverdue else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (category != null) {
+                val catColor = Color(category.colorHex)
+                Surface(shape = RoundedCornerShape(50), color = catColor.copy(alpha = 0.14f)) {
+                    Text(
+                        text = category.name,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = catColor,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
             }
         }
     }
@@ -915,20 +1094,15 @@ fun TaskCreateEditDialog(
                                 ) {
                                     if (selectedCat != null) {
                                         val catColor = Color(selectedCat.colorHex)
-                                        Box(
-                                            modifier = Modifier
-                                                .size(30.dp)
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(catColor.copy(alpha = 0.14f)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = CategoryIcons.resolve(selectedCat.iconName, CategoryIconStyle.FILLED),
-                                                contentDescription = null,
-                                                tint = catColor,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
+                                        CategoryIconBadge(
+                                            iconKey = selectedCat.iconName,
+                                            tint = catColor,
+                                            style = CategoryIconStyle.FILLED,
+                                            contentDescription = null,
+                                            boxSize = 30.dp,
+                                            iconSize = 16.dp,
+                                            cornerRadius = 8.dp
+                                        )
                                         Text(
                                             text = selectedCat.name,
                                             style = MaterialTheme.typography.bodyLarge,
@@ -1133,7 +1307,13 @@ fun TaskDetailsScreen(
     onExportZip: (List<VaultFileEntity>) -> Unit,
     onCreateCameraTarget: () -> Pair<File, Uri>,
     onImportCameraPhoto: (File, String?) -> Unit,
-    onCameraMessage: (String) -> Unit
+    onCameraMessage: (String) -> Unit,
+    onExportNotesBundle: (List<NoteEntity>, List<VaultFileEntity>, String) -> Unit = { _, _, _ -> },
+    onMoveNote: ((NoteEntity) -> Unit)? = null,
+    onMoveFile: ((VaultFileEntity) -> Unit)? = null,
+    onInsertImageToNote: ((VaultFileEntity) -> Unit)? = null,
+    onOpenNoteImage: ((String, String) -> Unit)? = null,
+    onOpenExternalFile: ((VaultFileEntity) -> Unit)? = null
 ) {
     if (task == null) {
         LaunchedEffect(Unit) { onBack() }
@@ -1153,6 +1333,12 @@ fun TaskDetailsScreen(
 
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) onImportFiles(uris, null)
+    }
+
+    val galleryMediaPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia()
     ) { uris ->
         if (uris.isNotEmpty()) onImportFiles(uris, null)
     }
@@ -1231,6 +1417,13 @@ fun TaskDetailsScreen(
                             Icon(Icons.Filled.MoreVert, contentDescription = "Menu")
                         }
                         DropdownMenu(expanded = showOverflow, onDismissRequest = { showOverflow = false }) {
+                            if (notes.isNotEmpty() || files.isNotEmpty()) {
+                                DropdownMenuItem(
+                                    text = { Text(strings.exportNotesBundle) },
+                                    leadingIcon = { Icon(Icons.Filled.IosShare, null) },
+                                    onClick = { showOverflow = false; onExportNotesBundle(notes, files, task.title) }
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text("Export PDF") },
                                 leadingIcon = { Icon(Icons.Filled.PictureAsPdf, null) },
@@ -1483,7 +1676,10 @@ fun TaskDetailsScreen(
                             onDelete = { deleteNoteTarget = note },
                             onToggleCheckbox = { idx, checked -> onToggleCheckbox(note, idx, checked) },
                             onExportPdf = { onExportNote(note, false) },
-                            onExportWord = { onExportNote(note, true) }
+                            onExportWord = { onExportNote(note, true) },
+                            onExportBundle = { onExportNotesBundle(listOf(note), emptyList(), note.title.ifBlank { "TaskNote" }) },
+                            onMoveNote = onMoveNote?.let { cb -> { cb(note) } },
+                            onOpenNoteImage = onOpenNoteImage
                         )
                     }
                 }
@@ -1507,6 +1703,7 @@ fun TaskDetailsScreen(
                             onInspectFiles = onInspectFiles,
                             onImportFiles = onImportFiles,
                             onOpenFile = onOpenFile,
+                            onOpenExternalFile = onOpenExternalFile,
                             onDownloadFile = onDownloadFile,
                             onSaveFileToDevice = onSaveFileToDevice,
                             onShareFiles = onShareFiles,
@@ -1518,7 +1715,9 @@ fun TaskDetailsScreen(
                             onCreateCameraTarget = onCreateCameraTarget,
                             onImportCameraPhoto = onImportCameraPhoto,
                             onCameraMessage = onCameraMessage,
-                            showHeader = false
+                            showHeader = false,
+                            onMoveFile = onMoveFile,
+                            onInsertImageToNote = onInsertImageToNote
                         )
                     }
                 }
@@ -1579,6 +1778,23 @@ fun TaskDetailsScreen(
                     FilledTonalButton(
                         onClick = {
                             showAddFileSourceDialog = false
+                            runCatching {
+                                galleryMediaPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                                )
+                            }.onFailure {
+                                filePicker.launch(arrayOf("image/*", "video/*"))
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("task_add_file_gallery_btn")
+                    ) {
+                        Icon(Icons.Filled.PhotoLibrary, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(strings.chooseFromGallery)
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            showAddFileSourceDialog = false
                             requestCameraOrLaunch()
                         },
                         modifier = Modifier.fillMaxWidth().testTag("task_add_file_camera_btn")
@@ -1594,7 +1810,7 @@ fun TaskDetailsScreen(
                         },
                         modifier = Modifier.fillMaxWidth().testTag("task_add_file_picker_btn")
                     ) {
-                        Icon(Icons.Filled.AttachFile, contentDescription = null)
+                        Icon(Icons.Filled.FolderOpen, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
                         Text(strings.chooseFromDevice)
                     }

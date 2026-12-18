@@ -25,7 +25,7 @@ import com.example.core.AppStrings
 import com.example.core.DateFormatters
 import com.example.data.local.entity.*
 import com.example.data.preferences.CategoryIconStyle
-import com.example.ui.components.CategoryIcons
+import com.example.ui.components.CategoryIconBadge
 import com.example.ui.components.RichNoteInlineRenderer
 import java.io.File
 
@@ -61,7 +61,14 @@ fun CategoryDetailsScreen(
     onExportZip: (List<VaultFileEntity>) -> Unit,
     onCreateCameraTarget: () -> Pair<File, Uri>,
     onImportCameraPhoto: (File, String?) -> Unit,
-    onCameraMessage: (String) -> Unit
+    onCameraMessage: (String) -> Unit,
+    onExportNotesBundle: (List<NoteEntity>, List<VaultFileEntity>, String) -> Unit = { _, _, _ -> },
+    onMoveNote: ((NoteEntity) -> Unit)? = null,
+    onMoveFile: ((VaultFileEntity) -> Unit)? = null,
+    onInsertImageToNote: ((VaultFileEntity) -> Unit)? = null,
+    onOpenNoteImage: ((String, String) -> Unit)? = null,
+    onOpenExternalFile: ((VaultFileEntity) -> Unit)? = null,
+    onPickCustomIconUri: suspend (Uri) -> String? = { null }
 ) {
     if (category == null) {
         LaunchedEffect(Unit) { onBack() }
@@ -73,6 +80,8 @@ fun CategoryDetailsScreen(
     var showEditDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var deleteNoteTarget by remember { mutableStateOf<NoteEntity?>(null) }
+    var noteSelectMode by remember { mutableStateOf(false) }
+    var selectedNoteIds by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     val catColor = Color(category.colorHex)
 
@@ -91,27 +100,16 @@ fun CategoryDetailsScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = Color.White,
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(3.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(catColor.copy(alpha = 0.14f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = CategoryIcons.resolve(category.iconName, iconStyle),
-                                    contentDescription = null,
-                                    tint = catColor,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
+                        CategoryIconBadge(
+                            iconKey = category.iconName,
+                            tint = catColor,
+                            style = iconStyle,
+                            contentDescription = null,
+                            boxSize = 36.dp,
+                            iconSize = 18.dp,
+                            cornerRadius = 10.dp,
+                            containerAlpha = 0.92f
+                        )
                         Text(
                             text = if (selectedTab == 1) "${category.name} · ${strings.filesTab}" else category.name,
                             style = MaterialTheme.typography.titleLarge,
@@ -127,11 +125,35 @@ fun CategoryDetailsScreen(
                     }
                 },
                 actions = {
+                    if (selectedTab == 0 && notes.isNotEmpty()) {
+                        IconButton(
+                            onClick = {
+                                noteSelectMode = !noteSelectMode
+                                selectedNoteIds = emptySet()
+                            },
+                            modifier = Modifier.testTag("cat_notes_multiselect_btn")
+                        ) {
+                            Icon(
+                                if (noteSelectMode) Icons.Filled.Close else Icons.Filled.Checklist,
+                                contentDescription = "Select notes to export"
+                            )
+                        }
+                    }
                     Box {
                         IconButton(onClick = { showOverflow = true }) {
                             Icon(Icons.Filled.MoreVert, contentDescription = "Menu")
                         }
                         DropdownMenu(expanded = showOverflow, onDismissRequest = { showOverflow = false }) {
+                            if (notes.isNotEmpty() || files.isNotEmpty()) {
+                                DropdownMenuItem(
+                                    text = { Text(strings.exportNotesBundle) },
+                                    leadingIcon = { Icon(Icons.Filled.IosShare, null) },
+                                    onClick = {
+                                        showOverflow = false
+                                        onExportNotesBundle(notes, files, category.name)
+                                    }
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text(strings.editCategory) },
                                 leadingIcon = { Icon(Icons.Filled.Edit, null) },
@@ -234,21 +256,71 @@ fun CategoryDetailsScreen(
                         }
                     }
                 } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 84.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        items(notes, key = { it.id }) { note ->
-                            InlineNoteCard(
-                                strings = strings,
-                                note = note,
-                                onEdit = { onEditNote(note) },
-                                onDelete = { deleteNoteTarget = note },
-                                onToggleCheckbox = { idx, checked -> onToggleCheckbox(note, idx, checked) },
-                                onExportPdf = { onExportNote(note, false) },
-                                onExportWord = { onExportNote(note, true) }
-                            )
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        if (noteSelectMode) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        "${selectedNoteIds.size} selected",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        TextButton(onClick = {
+                                            selectedNoteIds = if (selectedNoteIds.size == notes.size) emptySet() else notes.map { it.id }.toSet()
+                                        }) {
+                                            Text(if (selectedNoteIds.size == notes.size) "Clear" else "All")
+                                        }
+                                        Button(
+                                            onClick = {
+                                                val picked = notes.filter { it.id in selectedNoteIds }
+                                                if (picked.isNotEmpty()) {
+                                                    onExportNotesBundle(picked, emptyList(), "${category.name}_${picked.size}_notes")
+                                                    noteSelectMode = false
+                                                    selectedNoteIds = emptySet()
+                                                }
+                                            },
+                                            enabled = selectedNoteIds.isNotEmpty(),
+                                            modifier = Modifier.testTag("cat_export_selected_notes_btn")
+                                        ) {
+                                            Text("Export (.zip)")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 84.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            items(notes, key = { it.id }) { note ->
+                                InlineNoteCard(
+                                    strings = strings,
+                                    note = note,
+                                    selectionMode = noteSelectMode,
+                                    isSelected = note.id in selectedNoteIds,
+                                    onToggleSelect = {
+                                        selectedNoteIds = if (note.id in selectedNoteIds) selectedNoteIds - note.id else selectedNoteIds + note.id
+                                    },
+                                    onEdit = { onEditNote(note) },
+                                    onDelete = { deleteNoteTarget = note },
+                                    onToggleCheckbox = { idx, checked -> onToggleCheckbox(note, idx, checked) },
+                                    onExportPdf = { onExportNote(note, false) },
+                                    onExportWord = { onExportNote(note, true) },
+                                    onExportBundle = { onExportNotesBundle(listOf(note), emptyList(), note.title.ifBlank { "Note" }) },
+                                    onMoveNote = onMoveNote?.let { cb -> { cb(note) } },
+                                    onOpenNoteImage = onOpenNoteImage
+                                )
+                            }
                         }
                     }
                 }
@@ -262,6 +334,7 @@ fun CategoryDetailsScreen(
                     onInspectFiles = onInspectFiles,
                     onImportFiles = onImportFiles,
                     onOpenFile = onOpenFile,
+                    onOpenExternalFile = onOpenExternalFile,
                     onDownloadFile = onDownloadFile,
                     onSaveFileToDevice = onSaveFileToDevice,
                     onShareFiles = onShareFiles,
@@ -272,7 +345,9 @@ fun CategoryDetailsScreen(
                     onExportZip = onExportZip,
                     onCreateCameraTarget = onCreateCameraTarget,
                     onImportCameraPhoto = onImportCameraPhoto,
-                    onCameraMessage = onCameraMessage
+                    onCameraMessage = onCameraMessage,
+                    onMoveFile = onMoveFile,
+                    onInsertImageToNote = onInsertImageToNote
                 )
             }
         }
@@ -284,6 +359,7 @@ fun CategoryDetailsScreen(
             existing = category,
             iconStyle = iconStyle,
             onDismiss = { showEditDialog = false },
+            onPickCustomIconUri = onPickCustomIconUri,
             onSave = { n, d, i, c ->
                 onEditCategory(category, n, d, i, c)
                 showEditDialog = false
@@ -331,14 +407,23 @@ fun InlineNoteCard(
     onDelete: () -> Unit,
     onToggleCheckbox: (Int, Boolean) -> Unit,
     onExportPdf: () -> Unit,
-    onExportWord: () -> Unit
+    onExportWord: () -> Unit,
+    selectionMode: Boolean = false,
+    isSelected: Boolean = false,
+    onToggleSelect: () -> Unit = {},
+    onExportBundle: (() -> Unit)? = null,
+    onMoveNote: (() -> Unit)? = null,
+    onOpenNoteImage: ((String, String) -> Unit)? = null
 ) {
     var showMenu by remember { mutableStateOf(false) }
 
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+        border = BorderStroke(
+            if (isSelected) 2.dp else 1.dp,
+            if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+        ),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -347,6 +432,13 @@ fun InlineNoteCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Top
             ) {
+                if (selectionMode) {
+                    Checkbox(
+                        checked = isSelected,
+                        onCheckedChange = { onToggleSelect() },
+                        modifier = Modifier.padding(end = 6.dp)
+                    )
+                }
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     if (note.title.isNotBlank()) {
                         Text(
@@ -376,6 +468,20 @@ fun InlineNoteCard(
                             leadingIcon = { Icon(Icons.Filled.Edit, null) },
                             onClick = { showMenu = false; onEdit() }
                         )
+                        if (onMoveNote != null) {
+                            DropdownMenuItem(
+                                text = { Text(strings.moveTo) },
+                                leadingIcon = { Icon(Icons.Filled.DriveFileMove, null) },
+                                onClick = { showMenu = false; onMoveNote() }
+                            )
+                        }
+                        if (onExportBundle != null) {
+                            DropdownMenuItem(
+                                text = { Text(strings.exportNotesBundle) },
+                                leadingIcon = { Icon(Icons.Filled.IosShare, null) },
+                                onClick = { showMenu = false; onExportBundle() }
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text("Export PDF") },
                             leadingIcon = { Icon(Icons.Filled.PictureAsPdf, null) },
@@ -397,7 +503,8 @@ fun InlineNoteCard(
 
             RichNoteInlineRenderer(
                 bodyJson = note.bodyJson,
-                onToggleCheckbox = onToggleCheckbox
+                onToggleCheckbox = onToggleCheckbox,
+                onOpenImage = onOpenNoteImage
             )
         }
     }

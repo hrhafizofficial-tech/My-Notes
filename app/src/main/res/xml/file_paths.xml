@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <files-path name="vault_files" path="vault_files/" />
+    <files-path name="note_images" path="note_images/" />
+    <files-path name="category_icons" path="category_icons/" />
     <cache-path name="cached_files" path="cached_files/" />
     <cache-path name="exports" path="exports/" />
     <cache-path name="camera_captures" path="camera_captures/" />

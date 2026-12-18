@@ -147,7 +147,8 @@ object RichNoteParser {
 @Composable
 fun RichNoteInlineRenderer(
     bodyJson: String,
-    onToggleCheckbox: ((blockIndex: Int, newChecked: Boolean) -> Unit)? = null
+    onToggleCheckbox: ((blockIndex: Int, newChecked: Boolean) -> Unit)? = null,
+    onOpenImage: ((imagePath: String, title: String) -> Unit)? = null
 ) {
     val doc = RichNoteParser.decode(bodyJson)
     val uriHandler = LocalUriHandler.current
@@ -268,6 +269,9 @@ fun RichNoteInlineRenderer(
                                 .fillMaxWidth()
                                 .heightIn(min = 120.dp, max = 220.dp)
                                 .clip(RoundedCornerShape(10.dp))
+                                .clickable(enabled = onOpenImage != null) {
+                                    onOpenImage?.invoke(file.absolutePath, block.text.ifBlank { "Note Image" })
+                                }
                         )
                     } else if (block.url.isNotBlank()) {
                         Surface(

@@ -6,6 +6,7 @@ import com.example.data.drive.DriveApiClient
 import com.example.data.drive.DriveAuthManager
 import com.example.data.drive.SyncEngine
 import com.example.data.files.FileVaultManager
+import com.example.data.files.NoteBundleManager
 import com.example.data.local.AppDatabase
 import com.example.data.preferences.AppPreferences
 import com.example.data.transfer.WifiTransferManager
@@ -21,7 +22,7 @@ import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
 class AppContainer(context: Context) {
-    private val appContext = context.applicationContext
+    val appContext: Context = context.applicationContext
     val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     val cryptoManager = CryptoManager()
@@ -39,6 +40,7 @@ class AppContainer(context: Context) {
     val syncEngine = SyncEngine(db, preferences, driveApiClient, cryptoManager)
     val backupManager = BackupManager(appContext, db, preferences, cryptoManager, driveApiClient)
     val fileVaultManager = FileVaultManager(appContext, db, driveApiClient, cryptoManager)
+    val noteBundleManager = NoteBundleManager(appContext, db, fileVaultManager, cryptoManager)
     val wifiTransferManager = WifiTransferManager(appContext, db, cryptoManager, backupManager)
     val reminderScheduler = TaskReminderScheduler(appContext)
     val pinLockManager = PinLockManager(preferences, cryptoManager)

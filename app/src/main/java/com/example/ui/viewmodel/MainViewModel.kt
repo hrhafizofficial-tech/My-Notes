@@ -1,6 +1,8 @@
 package com.example.ui.viewmodel
 
+import android.content.Intent
 import android.net.Uri
+import androidx.core.content.IntentCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.AppContainer
@@ -8,22 +10,47 @@ import com.example.data.backup.RestoreMode
 import com.example.data.drive.BackupPreviewInfo
 import com.example.data.drive.DriveResult
 import com.example.data.drive.SyncStatus
+import com.example.data.files.BundleInspectResult
 import com.example.data.local.entity.*
 import com.example.data.preferences.*
 import com.example.security.PinVerifyResult
+import com.example.ui.components.CategoryIcons
+import com.example.ui.components.RichNoteBlock
+import com.example.ui.components.RichNoteDocument
+import com.example.ui.components.RichNoteParser
+import com.example.ui.screens.MediaViewerTarget
 import com.example.worker.DriveSyncWorker
 import com.example.worker.PeriodicBackupWorker
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.io.FileOutputStream
 import java.util.UUID
 
-data class StarterCategorySeed(
-    val name: String,
-    val iconKey: String,
-    val colorHex: Long
+data class IncomingShareRequest(
+    val text: String?,
+    val subject: String?,
+    val uris: List<Uri>
+)
+
+enum class ShareTargetMode {
+    INBOX,
+    CATEGORY,
+    TASK,
+    EXISTING_NOTE
+}
+
+private data class ParentMeta(
+    val type: ParentType,
+    val id: String,
+    val number: Int,
+    val name: String
 )
 
 class MainViewModel(val container: AppContainer) : ViewModel() {
@@ -86,8 +113,76 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
     private val _remoteBackups = MutableStateFlow<List<BackupPreviewInfo>>(emptyList())
     val remoteBackups: StateFlow<List<BackupPreviewInfo>> = _remoteBackups.asStateFlow()
 
+    private val _pendingShareRequest = MutableStateFlow<IncomingShareRequest?>(null)
+    val pendingShareRequest: StateFlow<IncomingShareRequest?> = _pendingShareRequest.asStateFlow()
+
+    private val _pendingBundleImport = MutableStateFlow<Pair<Uri, BundleInspectResult>?>(null)
+    val pendingBundleImport: StateFlow<Pair<Uri, BundleInspectResult>?> = _pendingBundleImport.asStateFlow()
+
+    private val _activeMediaViewer = MutableStateFlow<MediaViewerTarget?>(null)
+    val activeMediaViewer: StateFlow<MediaViewerTarget?> = _activeMediaViewer.asStateFlow()
+
+    companion object {
+        const val INBOX_CATEGORY_ID = "inbox-quick-saved"
+    }
+
     fun emitMessage(msg: String) {
         _toastMessage.tryEmit(msg)
+    }
+
+    fun dismissIncomingShare() {
+        _pendingShareRequest.value = null
+    }
+
+    fun dismissBundleImport() {
+        _pendingBundleImport.value = null
+    }
+
+    fun dismissMediaViewer() {
+        _activeMediaViewer.value = null
+    }
+
+    fun openNoteImageInViewer(imagePath: String, title: String) {
+        val f = File(imagePath)
+        if (!f.exists()) {
+            emitMessage("Image file not found on device")
+            return
+        }
+        _activeMediaViewer.value = MediaViewerTarget(
+            title = title,
+            localPath = f.absolutePath,
+            isPdf = false,
+            onOpenExternal = null,
+            onShare = null
+        )
+    }
+
+    suspend fun importCategoryIconFromUri(uri: Uri): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val iconDir = File(container.appContext.filesDir, "category_icons").apply { mkdirs() }
+            val filename = "caticon_${UUID.randomUUID().toString().take(12)}.png"
+            val dest = File(iconDir, filename)
+            val rawBytes = container.appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: return@withContext null
+            val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size)
+            if (decoded != null) {
+                val maxSide = 256
+                val ratio = minOf(maxSide.toFloat() / decoded.width, maxSide.toFloat() / decoded.height, 1f)
+                val targetW = (decoded.width * ratio).toInt().coerceAtLeast(32)
+                val targetH = (decoded.height * ratio).toInt().coerceAtLeast(32)
+                val scaled = if (decoded.width > maxSide || decoded.height > maxSide) {
+                    Bitmap.createScaledBitmap(decoded, targetW, targetH, true)
+                } else decoded
+                FileOutputStream(dest).use { out ->
+                    scaled.compress(Bitmap.CompressFormat.PNG, 95, out)
+                }
+                if (scaled !== decoded) scaled.recycle()
+                decoded.recycle()
+            } else {
+                FileOutputStream(dest).use { it.write(rawBytes) }
+            }
+            "${CategoryIcons.CUSTOM_IMAGE_PREFIX}$filename"
+        }.getOrNull()
     }
 
     fun observeNotesFor(parentType: String, parentId: String): Flow<List<NoteEntity>> =
@@ -97,46 +192,6 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
         db.vaultFileDao().observeForParent(parentType, parentId)
 
     // --- Categories ---
-    fun addStarterCategories() {
-        viewModelScope.launch {
-            val seeds = listOf(
-                StarterCategorySeed("হত্যা", "Security", 0xFFC62828),
-                StarterCategorySeed("মারামারি", "Warning", 0xFFD95B16),
-                StarterCategorySeed("জিডি", "Description", 0xFF1565C0),
-                StarterCategorySeed("ঝগড়া", "Warning", 0xFFAD1457),
-                StarterCategorySeed("চুরি", "Security", 0xFF6B3FA0),
-                StarterCategorySeed("আইন", "Gavel", 0xFF142B4F),
-                StarterCategorySeed("তদন্ত", "Search", 0xFF00796B),
-                StarterCategorySeed("জমি", "Land", 0xFF0E7C5B),
-                StarterCategorySeed("প্রযুক্তি", "Tech", 0xFF1976D2),
-                StarterCategorySeed("হিসাব", "Account", 0xFF2E7D32),
-                StarterCategorySeed("বই", "Book", 0xFF5D4037),
-                StarterCategorySeed("অন্যান্য", "Archive", 0xFF455A64)
-            )
-            val existing = db.categoryDao().getAllActiveSync().map { it.name }.toSet()
-            var nextNum = db.categoryDao().getMaxNumber() + 1
-            val now = System.currentTimeMillis()
-            for (seed in seeds) {
-                if (seed.name in existing) continue
-                val id = UUID.randomUUID().toString()
-                val cat = CategoryEntity(
-                    id = id,
-                    number = nextNum++,
-                    name = seed.name,
-                    description = "",
-                    iconName = seed.iconKey,
-                    colorHex = seed.colorHex,
-                    createdAt = now,
-                    updatedAt = now,
-                    syncState = SyncState.PENDING.name,
-                    checksum = container.cryptoManager.sha256Hex("${seed.name}:$now".toByteArray())
-                )
-                db.categoryDao().upsert(cat)
-                enqueueSync("CATEGORY", id, "UPSERT")
-            }
-            triggerBackgroundSync()
-        }
-    }
 
     fun saveCategory(
         existing: CategoryEntity?,
@@ -381,10 +436,7 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
     fun openOrDownloadFile(file: VaultFileEntity) {
         viewModelScope.launch {
             if (file.localPath != null && File(file.localPath).exists()) {
-                val openRes = container.fileVaultManager.openFileInExternalApp(file)
-                if (openRes.isFailure) {
-                    emitMessage(openRes.exceptionOrNull()?.message ?: "Cannot open file")
-                }
+                launchReadyFile(file)
             } else if (file.driveFileId != null) {
                 _downloadProgress.update { it + (file.id to 0.05f) }
                 val res = container.fileVaultManager.downloadCloudFile(file) { p ->
@@ -392,12 +444,7 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
                 }
                 _downloadProgress.update { it - file.id }
                 when (res) {
-                    is DriveResult.Success -> {
-                        val openRes = container.fileVaultManager.openFileInExternalApp(res.data)
-                        if (openRes.isFailure) {
-                            emitMessage(openRes.exceptionOrNull()?.message ?: "Downloaded, but no viewer app found")
-                        }
-                    }
+                    is DriveResult.Success -> launchReadyFile(res.data)
                     is DriveResult.Error.Offline -> emitMessage("Offline: cannot download cloud-only file")
                     is DriveResult.Error.AuthRequired -> emitMessage("Re-authorize Google Drive in Settings")
                     is DriveResult.Error.QuotaExceeded -> emitMessage("Drive quota exceeded")
@@ -407,6 +454,54 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
                 emitMessage("Local file missing and not on Cloud")
             }
         }
+    }
+
+    fun openFileExternalOnly(file: VaultFileEntity) {
+        val res = container.fileVaultManager.openFileInExternalApp(file)
+        if (res.isFailure) {
+            if (container.fileVaultManager.isImageFile(file) || container.fileVaultManager.isPdfFile(file)) {
+                openVaultFileInBuiltInViewer(file)
+            } else {
+                emitMessage(res.exceptionOrNull()?.message ?: "Cannot open file")
+            }
+        }
+    }
+
+    private fun launchReadyFile(file: VaultFileEntity) {
+        val isImage = container.fileVaultManager.isImageFile(file)
+        val isPdf = container.fileVaultManager.isPdfFile(file)
+        if (isImage || isPdf) {
+            val preferExternal = preferencesState.value.openExternalAlwaysForPdfAndImages
+            if (preferExternal) {
+                val extRes = container.fileVaultManager.openFileInExternalApp(file)
+                if (extRes.isFailure) {
+                    openVaultFileInBuiltInViewer(file)
+                }
+            } else {
+                openVaultFileInBuiltInViewer(file)
+            }
+        } else {
+            val openRes = container.fileVaultManager.openFileInExternalApp(file)
+            if (openRes.isFailure) {
+                emitMessage(openRes.exceptionOrNull()?.message ?: "Cannot open file")
+            }
+        }
+    }
+
+    private fun openVaultFileInBuiltInViewer(file: VaultFileEntity) {
+        val path = file.localPath ?: return
+        _activeMediaViewer.value = MediaViewerTarget(
+            title = file.displayName,
+            localPath = path,
+            isPdf = container.fileVaultManager.isPdfFile(file),
+            onOpenExternal = {
+                val extRes = container.fileVaultManager.openFileInExternalApp(file)
+                if (extRes.isFailure) {
+                    emitMessage(extRes.exceptionOrNull()?.message ?: "No external viewer installed")
+                }
+            },
+            onShare = { container.fileVaultManager.shareFiles(listOf(file)) }
+        )
     }
 
     fun downloadOnlyFile(file: VaultFileEntity) {
@@ -537,6 +632,401 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
                 emitMessage("Export failed")
             }
         }
+    }
+
+    // --- Portable Selective Note Export & Auto-Import ---
+    fun exportNotesBundle(
+        notes: List<NoteEntity>,
+        files: List<VaultFileEntity> = emptyList(),
+        archiveTitle: String = "MyNotes_Bundle"
+    ) {
+        viewModelScope.launch {
+            val res = container.noteBundleManager.exportNotesBundle(notes, files, archiveTitle)
+            res.onSuccess { bundleFile ->
+                container.fileVaultManager.shareExportedFile(bundleFile, "application/zip")
+                emitMessage("Exported ${notes.size} note(s) package ready to share")
+            }.onFailure {
+                emitMessage(it.message ?: "Export failed")
+            }
+        }
+    }
+
+    fun inspectImportBundle(uri: Uri) {
+        viewModelScope.launch {
+            val res = container.noteBundleManager.inspectBundleFromUri(uri)
+            res.onSuccess { inspect ->
+                _pendingBundleImport.value = uri to inspect
+            }.onFailure {
+                emitMessage(it.message ?: "Invalid note export file")
+            }
+        }
+    }
+
+    fun confirmImportBundle(uri: Uri, overrideCategoryId: String?, onDone: (String?) -> Unit = {}) {
+        viewModelScope.launch {
+            val res = container.noteBundleManager.importBundleFromUri(uri, overrideCategoryId)
+            _pendingBundleImport.value = null
+            res.onSuccess { summary ->
+                val msg = buildString {
+                    append("Imported ${summary.importedNotesCount} note(s)")
+                    if (summary.importedFilesCount > 0) append(", ${summary.importedFilesCount} file(s)")
+                    if (summary.createdCategoriesCount > 0) append(" • Created ${summary.createdCategoriesCount} category")
+                    if (summary.skippedDuplicateNotesCount > 0) append(" (${summary.skippedDuplicateNotesCount} duplicate skipped)")
+                }
+                emitMessage(msg)
+                triggerBackgroundSync()
+                onDone(summary.primaryTargetCategoryId)
+            }.onFailure {
+                emitMessage(it.message ?: "Import failed")
+            }
+        }
+    }
+
+    // --- Incoming Share Receiver (Gallery / File Manager / Apps -> My Notes) ---
+    fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        val action = intent.action ?: return
+        if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE && action != Intent.ACTION_VIEW) {
+            return
+        }
+
+        val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.isNotBlank() }
+        val sharedSubject = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.takeIf { it.isNotBlank() }
+
+        val collectedUris = linkedSetOf<Uri>()
+        when (action) {
+            Intent.ACTION_VIEW -> {
+                intent.data?.let { collectedUris.add(it) }
+            }
+            Intent.ACTION_SEND -> {
+                IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let {
+                    collectedUris.add(it)
+                }
+            }
+            Intent.ACTION_SEND_MULTIPLE -> {
+                IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.forEach {
+                    collectedUris.add(it)
+                }
+            }
+        }
+        val clip = intent.clipData
+        if (clip != null) {
+            for (i in 0 until clip.itemCount) {
+                clip.getItemAt(i).uri?.let { collectedUris.add(it) }
+            }
+        }
+
+        val uris = collectedUris.toList()
+        if (uris.isEmpty() && sharedText.isNullOrBlank()) return
+
+        if (uris.size == 1) {
+            val singleUri = uris.first()
+            viewModelScope.launch {
+                if (container.noteBundleManager.isPortableBundleUri(singleUri)) {
+                    inspectImportBundle(singleUri)
+                } else if (action != Intent.ACTION_VIEW) {
+                    _pendingShareRequest.value = IncomingShareRequest(sharedText, sharedSubject, uris)
+                } else {
+                    emitMessage("This file is not a valid My Notes export package")
+                }
+            }
+        } else if (action != Intent.ACTION_VIEW) {
+            _pendingShareRequest.value = IncomingShareRequest(sharedText, sharedSubject, uris)
+        }
+    }
+
+    suspend fun ensureInboxCategory(): CategoryEntity {
+        val existingById = db.categoryDao().getById(INBOX_CATEGORY_ID)
+        if (existingById != null && existingById.deletedAt == null) return existingById
+        val existingByName = db.categoryDao().getAllActiveSync()
+            .firstOrNull { it.name.equals("Inbox", ignoreCase = true) || it.name == "ইনবক্স (Inbox)" }
+        if (existingByName != null) return existingByName
+
+        val now = System.currentTimeMillis()
+        val nextNum = if (existingById != null) existingById.number else (db.categoryDao().getMaxNumber() + 1)
+        val inbox = CategoryEntity(
+            id = INBOX_CATEGORY_ID,
+            number = nextNum,
+            name = "ইনবক্স (Inbox)",
+            description = "Quick saved items shared from Gallery or other apps",
+            iconName = "Archive",
+            colorHex = 0xFF00796B,
+            createdAt = existingById?.createdAt ?: now,
+            updatedAt = now,
+            deletedAt = null,
+            version = (existingById?.version ?: 0) + 1,
+            syncState = SyncState.PENDING.name,
+            checksum = container.cryptoManager.sha256Hex("Inbox:$now".toByteArray())
+        )
+        db.categoryDao().upsert(inbox)
+        enqueueSync("CATEGORY", inbox.id, "UPSERT")
+        return inbox
+    }
+
+    fun saveIncomingShare(
+        request: IncomingShareRequest,
+        targetMode: ShareTargetMode,
+        targetId: String?,
+        saveImagesAsNote: Boolean,
+        customNoteTitle: String? = null
+    ) {
+        viewModelScope.launch {
+            _pendingShareRequest.value = null
+            val now = System.currentTimeMillis()
+
+            if (targetMode == ShareTargetMode.EXISTING_NOTE && targetId != null) {
+                val existingNote = db.noteDao().getById(targetId)
+                if (existingNote != null) {
+                    val blocks = RichNoteParser.decode(existingNote.bodyJson).blocks.toMutableList()
+                    request.text?.takeIf { it.isNotBlank() }?.let { txt ->
+                        txt.lines().forEach { line ->
+                            blocks.add(RichNoteBlock(type = "PARAGRAPH", text = line))
+                        }
+                    }
+                    var addedImagesToNote = 0
+                    val nonImageUris = mutableListOf<Uri>()
+                    for (uri in request.uris) {
+                        val (name, _, mime) = container.fileVaultManager.inspectUriMeta(uri)
+                        if (mime.startsWith("image/")) {
+                            val copied = copySharedImageToNoteStorage(uri, name)
+                            if (copied != null) {
+                                blocks.add(RichNoteBlock(type = "IMAGE", text = name.substringBeforeLast('.'), url = copied.absolutePath))
+                                addedImagesToNote++
+                            }
+                        } else {
+                            nonImageUris.add(uri)
+                        }
+                    }
+                    val doc = RichNoteDocument(blocks)
+                    val bodyJson = RichNoteParser.encode(doc)
+                    val preview = RichNoteParser.toPlainPreview(doc)
+                    val updatedNote = existingNote.copy(
+                        bodyJson = bodyJson,
+                        plainTextPreview = preview,
+                        updatedAt = now,
+                        version = existingNote.version + 1,
+                        syncState = SyncState.PENDING.name,
+                        checksum = container.cryptoManager.sha256Hex("${existingNote.title}|$bodyJson".toByteArray())
+                    )
+                    db.noteDao().upsert(updatedNote)
+                    enqueueSync("NOTE", updatedNote.id, "UPSERT")
+
+                    if (nonImageUris.isNotEmpty()) {
+                        val pType = runCatching { ParentType.valueOf(existingNote.parentType) }.getOrDefault(ParentType.CATEGORY)
+                        val (pNum, pName) = resolveParentMeta(pType, existingNote.parentId)
+                        for (u in nonImageUris) {
+                            container.fileVaultManager.importFileFromUri(u, pType, existingNote.parentId, pNum, pName)
+                        }
+                    }
+                    emitMessage("Added to note '${existingNote.title.ifBlank { "Untitled" }}' ($addedImagesToNote image(s), ${nonImageUris.size} file(s))")
+                    triggerBackgroundSync()
+                    return@launch
+                }
+            }
+
+            val (parentType, parentId, parentNum, parentName) = when (targetMode) {
+                ShareTargetMode.TASK -> {
+                    val t = targetId?.let { db.taskDao().getById(it) }
+                    if (t != null) ParentMeta(ParentType.TASK, t.id, 0, t.title)
+                    else {
+                        val inbox = ensureInboxCategory()
+                        ParentMeta(ParentType.CATEGORY, inbox.id, inbox.number, inbox.name)
+                    }
+                }
+                ShareTargetMode.CATEGORY -> {
+                    val c = targetId?.let { db.categoryDao().getById(it) }
+                    if (c != null) ParentMeta(ParentType.CATEGORY, c.id, c.number, c.name)
+                    else {
+                        val inbox = ensureInboxCategory()
+                        ParentMeta(ParentType.CATEGORY, inbox.id, inbox.number, inbox.name)
+                    }
+                }
+                else -> {
+                    val inbox = ensureInboxCategory()
+                    ParentMeta(ParentType.CATEGORY, inbox.id, inbox.number, inbox.name)
+                }
+            }
+
+            val imageBlocks = mutableListOf<RichNoteBlock>()
+            val vaultUris = mutableListOf<Uri>()
+            for (uri in request.uris) {
+                val (name, _, mime) = container.fileVaultManager.inspectUriMeta(uri)
+                if (saveImagesAsNote && mime.startsWith("image/")) {
+                    val copied = copySharedImageToNoteStorage(uri, name)
+                    if (copied != null) {
+                        imageBlocks.add(RichNoteBlock(type = "IMAGE", text = name.substringBeforeLast('.'), url = copied.absolutePath))
+                    } else {
+                        vaultUris.add(uri)
+                    }
+                } else {
+                    vaultUris.add(uri)
+                }
+            }
+
+            var savedNoteCount = 0
+            if (!request.text.isNullOrBlank() || imageBlocks.isNotEmpty()) {
+                val blocks = mutableListOf<RichNoteBlock>()
+                request.text?.takeIf { it.isNotBlank() }?.let { txt ->
+                    txt.lines().forEach { line ->
+                        blocks.add(RichNoteBlock(type = "PARAGRAPH", text = line))
+                    }
+                }
+                blocks.addAll(imageBlocks)
+                val doc = RichNoteDocument(blocks)
+                val bodyJson = RichNoteParser.encode(doc)
+                val preview = RichNoteParser.toPlainPreview(doc)
+                val title = customNoteTitle?.trim()?.takeIf { it.isNotBlank() }
+                    ?: request.subject?.trim()?.takeIf { it.isNotBlank() }
+                    ?: request.text?.lineSequence()?.firstOrNull { it.isNotBlank() }?.take(48)
+                    ?: "Shared Note"
+                val note = NoteEntity(
+                    id = UUID.randomUUID().toString(),
+                    parentType = parentType.name,
+                    parentId = parentId,
+                    title = title,
+                    bodyJson = bodyJson,
+                    plainTextPreview = preview,
+                    createdAt = now,
+                    updatedAt = now,
+                    version = 1,
+                    syncState = SyncState.PENDING.name,
+                    localSaveState = "SAVED",
+                    checksum = container.cryptoManager.sha256Hex("$title|$bodyJson".toByteArray())
+                )
+                db.noteDao().upsert(note)
+                enqueueSync("NOTE", note.id, "UPSERT")
+                savedNoteCount = 1
+            }
+
+            var savedFileCount = 0
+            for (uri in vaultUris) {
+                val res = container.fileVaultManager.importFileFromUri(uri, parentType, parentId, parentNum, parentName)
+                if (res.isSuccess) savedFileCount++
+            }
+
+            emitMessage("Saved to $parentName: $savedNoteCount note(s), $savedFileCount file(s)")
+            triggerBackgroundSync()
+        }
+    }
+
+    // --- Move Notes & Files across Categories / Tasks / Notes ---
+    fun moveNoteToParent(note: NoteEntity, targetParentType: ParentType, targetParentId: String) {
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            recordVersion("NOTE", note.id, note.title, json.encodeToString(note), note.version)
+            val updated = note.copy(
+                parentType = targetParentType.name,
+                parentId = targetParentId,
+                updatedAt = now,
+                version = note.version + 1,
+                syncState = SyncState.PENDING.name
+            )
+            db.noteDao().upsert(updated)
+            enqueueSync("NOTE", updated.id, "UPSERT")
+            val (_, targetName) = resolveParentMeta(targetParentType, targetParentId)
+            emitMessage("Note moved to $targetName")
+            triggerBackgroundSync()
+        }
+    }
+
+    fun moveFileToParent(file: VaultFileEntity, targetParentType: ParentType, targetParentId: String) {
+        viewModelScope.launch {
+            val (pNum, pName) = resolveParentMeta(targetParentType, targetParentId)
+            container.fileVaultManager.moveFileToParent(file, targetParentType, targetParentId, pNum, pName)
+            emitMessage("${file.displayName} moved to $pName")
+            triggerBackgroundSync()
+        }
+    }
+
+    fun attachVaultImageToNote(
+        file: VaultFileEntity,
+        targetNote: NoteEntity?,
+        fallbackParentType: ParentType,
+        fallbackParentId: String,
+        newNoteTitle: String,
+        removeFromVault: Boolean
+    ) {
+        viewModelScope.launch {
+            val copiedRes = container.fileVaultManager.copyVaultImageToNoteImageFile(file)
+            if (copiedRes.isFailure) {
+                emitMessage(copiedRes.exceptionOrNull()?.message ?: "Could not copy image to note")
+                return@launch
+            }
+            val copiedFile = copiedRes.getOrThrow()
+            val now = System.currentTimeMillis()
+            val newBlock = RichNoteBlock(
+                type = "IMAGE",
+                text = file.userBaseName.ifBlank { file.displayName.substringBeforeLast('.') },
+                url = copiedFile.absolutePath
+            )
+            if (targetNote != null) {
+                val blocks = RichNoteParser.decode(targetNote.bodyJson).blocks.toMutableList()
+                blocks.add(newBlock)
+                val doc = RichNoteDocument(blocks)
+                val bodyJson = RichNoteParser.encode(doc)
+                val preview = RichNoteParser.toPlainPreview(doc)
+                recordVersion("NOTE", targetNote.id, targetNote.title, json.encodeToString(targetNote), targetNote.version)
+                val updated = targetNote.copy(
+                    bodyJson = bodyJson,
+                    plainTextPreview = preview,
+                    updatedAt = now,
+                    version = targetNote.version + 1,
+                    syncState = SyncState.PENDING.name,
+                    checksum = container.cryptoManager.sha256Hex("${targetNote.title}|$bodyJson".toByteArray())
+                )
+                db.noteDao().upsert(updated)
+                enqueueSync("NOTE", updated.id, "UPSERT")
+            } else {
+                val doc = RichNoteDocument(listOf(newBlock))
+                val bodyJson = RichNoteParser.encode(doc)
+                val preview = RichNoteParser.toPlainPreview(doc)
+                val title = newNoteTitle.trim().ifBlank { file.userBaseName.ifBlank { "Image Note" } }
+                val created = NoteEntity(
+                    id = UUID.randomUUID().toString(),
+                    parentType = fallbackParentType.name,
+                    parentId = fallbackParentId,
+                    title = title,
+                    bodyJson = bodyJson,
+                    plainTextPreview = preview,
+                    createdAt = now,
+                    updatedAt = now,
+                    version = 1,
+                    syncState = SyncState.PENDING.name,
+                    localSaveState = "SAVED",
+                    checksum = container.cryptoManager.sha256Hex("$title|$bodyJson".toByteArray())
+                )
+                db.noteDao().upsert(created)
+                enqueueSync("NOTE", created.id, "UPSERT")
+            }
+
+            if (removeFromVault) {
+                container.fileVaultManager.softDeleteFile(file, alsoDeleteFromCloud = true)
+            }
+            emitMessage(if (removeFromVault) "Moved image into note" else "Inserted image into note")
+            triggerBackgroundSync()
+        }
+    }
+
+    private suspend fun resolveParentMeta(type: ParentType, id: String): Pair<Int, String> {
+        return if (type == ParentType.TASK) {
+            val t = db.taskDao().getById(id)
+            0 to (t?.title ?: "Task")
+        } else {
+            val c = db.categoryDao().getById(id)
+            (c?.number ?: 0) to (c?.name ?: "Category")
+        }
+    }
+
+    private fun copySharedImageToNoteStorage(uri: Uri, displayName: String): File? {
+        return runCatching {
+            val noteImagesDir = File(container.appContext.filesDir, "note_images").apply { mkdirs() }
+            val ext = displayName.substringAfterLast('.', "").ifBlank { "jpg" }
+            val dest = File(noteImagesDir, "shared_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}.$ext")
+            container.appContext.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(dest).use { output -> input.copyTo(output) }
+            } ?: return null
+            dest
+        }.getOrNull()
     }
 
     // --- Recycle Bin & Version History ---
@@ -718,6 +1208,10 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
 
     fun updateTaskViewMode(mode: TaskViewMode) {
         viewModelScope.launch { container.preferences.updateTaskViewMode(mode) }
+    }
+
+    fun updateCategoryViewMode(mode: CategoryViewMode) {
+        viewModelScope.launch { container.preferences.updateCategoryViewMode(mode) }
     }
 
     fun updateSyncPrefsWithContext(

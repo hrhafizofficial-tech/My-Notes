@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.BorderStroke
@@ -56,7 +57,10 @@ fun FileVaultSection(
     onCreateCameraTarget: () -> Pair<File, Uri>,
     onImportCameraPhoto: (File, String?) -> Unit,
     onCameraMessage: (String) -> Unit,
-    showHeader: Boolean = true
+    showHeader: Boolean = true,
+    onMoveFile: ((VaultFileEntity) -> Unit)? = null,
+    onInsertImageToNote: ((VaultFileEntity) -> Unit)? = null,
+    onOpenExternalFile: ((VaultFileEntity) -> Unit)? = null
 ) {
     val context = LocalContext.current
     var showSearch by remember { mutableStateOf(false) }
@@ -84,10 +88,8 @@ fun FileVaultSection(
         }
     }
 
-    val pickFilesLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenMultipleDocuments()
-    ) { uris ->
-        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+    fun handlePickedUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
         val inspected = onInspectFiles(uris)
         val hasLarge = inspected.any { it.third > largeFileThresholdBytes }
         if (hasLarge) {
@@ -97,6 +99,18 @@ fun FileVaultSection(
         } else {
             onImportFiles(uris, null)
         }
+    }
+
+    val pickFilesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        handlePickedUris(uris)
+    }
+
+    val pickGalleryMediaLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia()
+    ) { uris ->
+        handlePickedUris(uris)
     }
 
     val takePictureLauncher = rememberLauncherForActivityResult(
@@ -281,7 +295,10 @@ fun FileVaultSection(
                         onRename = { renameTarget = file },
                         onEditDesc = { descTarget = file },
                         onRemoveLocalCopy = { onRemoveLocalCopy(file) },
-                        onDelete = { deleteTarget = file }
+                        onDelete = { deleteTarget = file },
+                        onMoveFile = onMoveFile?.let { cb -> { cb(file) } },
+                        onInsertImageToNote = onInsertImageToNote?.let { cb -> { cb(file) } },
+                        onOpenExternal = onOpenExternalFile?.let { cb -> { cb(file) } }
                     )
                 }
             }
@@ -359,6 +376,23 @@ fun FileVaultSection(
                     FilledTonalButton(
                         onClick = {
                             showAddChooser = false
+                            runCatching {
+                                pickGalleryMediaLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                                )
+                            }.onFailure {
+                                pickFilesLauncher.launch(arrayOf("image/*", "video/*"))
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("add_file_gallery_btn")
+                    ) {
+                        Icon(Icons.Filled.PhotoLibrary, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(strings.chooseFromGallery)
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            showAddChooser = false
                             requestCameraOrLaunch()
                         },
                         modifier = Modifier.fillMaxWidth().testTag("add_file_camera_btn")
@@ -374,7 +408,7 @@ fun FileVaultSection(
                         },
                         modifier = Modifier.fillMaxWidth().testTag("add_file_picker_btn")
                     ) {
-                        Icon(Icons.Filled.AttachFile, contentDescription = null)
+                        Icon(Icons.Filled.FolderOpen, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
                         Text(strings.chooseFromDevice)
                     }
@@ -516,7 +550,10 @@ private fun FileCompactRowCard(
     onRename: () -> Unit,
     onEditDesc: () -> Unit,
     onRemoveLocalCopy: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onMoveFile: (() -> Unit)? = null,
+    onInsertImageToNote: (() -> Unit)? = null,
+    onOpenExternal: (() -> Unit)? = null
 ) {
     var showMenu by remember { mutableStateOf(false) }
     val (typeIcon, typeColor) = remember(file.extension, file.mimeType) { resolveFileVisual(file.extension, file.mimeType) }
@@ -632,9 +669,16 @@ private fun FileCompactRowCard(
                     DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
                         DropdownMenuItem(
                             text = { Text("Open / Preview") },
-                            leadingIcon = { Icon(Icons.Filled.OpenInNew, null) },
+                            leadingIcon = { Icon(Icons.Filled.Visibility, null) },
                             onClick = { showMenu = false; onOpen() }
                         )
+                        if (onOpenExternal != null) {
+                            DropdownMenuItem(
+                                text = { Text(strings.openExternalApp) },
+                                leadingIcon = { Icon(Icons.Filled.OpenInNew, null) },
+                                onClick = { showMenu = false; onOpenExternal() }
+                            )
+                        }
                         if (file.driveFileId != null) {
                             DropdownMenuItem(
                                 text = { Text(strings.download) },
@@ -664,6 +708,22 @@ private fun FileCompactRowCard(
                             leadingIcon = { Icon(Icons.Filled.Description, null) },
                             onClick = { showMenu = false; onEditDesc() }
                         )
+                        if (onMoveFile != null) {
+                            DropdownMenuItem(
+                                text = { Text(strings.moveTo) },
+                                leadingIcon = { Icon(Icons.Filled.DriveFileMove, null) },
+                                onClick = { showMenu = false; onMoveFile() }
+                            )
+                        }
+                        val isImageFile = file.mimeType.startsWith("image/") ||
+                            file.extension.lowercase() in listOf("jpg", "jpeg", "png", "webp", "gif", "bmp")
+                        if (isImageFile && onInsertImageToNote != null) {
+                            DropdownMenuItem(
+                                text = { Text(strings.moveToNote) },
+                                leadingIcon = { Icon(Icons.Filled.NoteAdd, null) },
+                                onClick = { showMenu = false; onInsertImageToNote() }
+                            )
+                        }
                         if (file.localPath != null && file.driveFileId != null) {
                             DropdownMenuItem(
                                 text = { Text("Remove Local Copy") },
