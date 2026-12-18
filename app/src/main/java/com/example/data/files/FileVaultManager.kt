@@ -3,8 +3,6 @@ package com.example.data.files
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-import android.graphics.Paint
-import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
@@ -568,84 +566,120 @@ class FileVaultManager(
     }
 
     suspend fun exportTextToPdf(title: String, body: String, filenameBase: String): Result<File> = withContext(Dispatchers.IO) {
-        try {
-            val pdf = PdfDocument()
-            val pageWidth = 595
-            val pageHeight = 842
-            val margin = 44f
-            val contentWidth = pageWidth - margin * 2
-
-            val titlePaint = Paint().apply {
-                textSize = 18f
-                isFakeBoldText = true
-                color = android.graphics.Color.BLACK
-            }
-            val bodyPaint = Paint().apply {
-                textSize = 11.5f
-                color = android.graphics.Color.DKGRAY
-            }
-
-            var pageNumber = 1
-            var page = pdf.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNumber).create())
-            var canvas = page.canvas
-            var y = 60f
-
-            canvas.drawText(title.take(70), margin, y, titlePaint)
-            y += 28f
-
-            val paragraphs = body.split("\n")
-            for (para in paragraphs) {
-                val words = para.split(" ")
-                var line = StringBuilder()
-                for (w in words) {
-                    val candidate = if (line.isEmpty()) w else "${line} $w"
-                    if (bodyPaint.measureText(candidate) > contentWidth) {
-                        if (y > pageHeight - 50f) {
-                            pdf.finishPage(page)
-                            pageNumber++
-                            page = pdf.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNumber).create())
-                            canvas = page.canvas
-                            y = 54f
-                        }
-                        canvas.drawText(line.toString(), margin, y, bodyPaint)
-                        y += 18f
-                        line = StringBuilder(w)
-                    } else {
-                        line = StringBuilder(candidate)
-                    }
-                }
-                if (y > pageHeight - 50f) {
-                    pdf.finishPage(page)
-                    pageNumber++
-                    page = pdf.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNumber).create())
-                    canvas = page.canvas
-                    y = 54f
-                }
-                canvas.drawText(line.toString(), margin, y, bodyPaint)
-                y += 20f
-            }
-            pdf.finishPage(page)
-
-            val outFile = File(exportDir, "${sanitizeFilenameSegment(filenameBase)}.pdf")
-            FileOutputStream(outFile).use { pdf.writeTo(it) }
-            pdf.close()
-            Result.success(outFile)
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
+        val outFile = File(exportDir, "${sanitizeFilenameSegment(filenameBase)}.pdf")
+        BanglaPdfExporter(context).exportToPdf(title, body, outFile)
     }
 
     suspend fun exportTextToWordDocx(title: String, body: String, filenameBase: String): Result<File> = withContext(Dispatchers.IO) {
         try {
             val outFile = File(exportDir, "${sanitizeFilenameSegment(filenameBase)}.docx")
             val escapedTitle = escapeXml(title)
-            val paragraphsXml = body.split("\n").joinToString("\n") { line ->
-                "<w:p><w:r><w:t xml:space=\"preserve\">${escapeXml(line)}</w:t></w:r></w:p>"
+            val alignRegex = Regex("^\\{align:(LEFT|CENTER|RIGHT|JUSTIFY)\\}\\s*", RegexOption.IGNORE_CASE)
+            val indentRegex = Regex("^\\{indent:([0-3])\\}\\s*", RegexOption.IGNORE_CASE)
+
+            val bodyLines = body.split("\n")
+            val xmlParts = mutableListOf<String>()
+            var i = 0
+            var numCounter = 0
+            while (i < bodyLines.size) {
+                var raw = bodyLines[i]
+                var align = "left"
+                var indent = 0
+                alignRegex.find(raw)?.let { m ->
+                    align = when (m.groupValues[1].uppercase()) {
+                        "CENTER" -> "center"
+                        "RIGHT" -> "right"
+                        "JUSTIFY" -> "both"
+                        else -> "left"
+                    }
+                    raw = raw.removeRange(m.range)
+                }
+                indentRegex.find(raw)?.let { m ->
+                    indent = m.groupValues[1].toIntOrNull()?.coerceIn(0, 3) ?: 0
+                    raw = raw.removeRange(m.range)
+                }
+                val trimmedStart = raw.trimStart()
+                val trimmed = raw.trim()
+                val indXml = if (indent > 0) "<w:ind w:left=\"${indent * 480}\"/>" else ""
+                val jcXml = if (align != "left") "<w:jc w:val=\"$align\"/>" else ""
+
+                when {
+                    trimmed == "---" || trimmed == "***" -> {
+                        numCounter = 0
+                        xmlParts.add("<w:p><w:pPr><w:pBdr><w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"1\" w:color=\"CBD5E1\"/></w:pBdr></w:pPr><w:r><w:t></w:t></w:r></w:p>")
+                    }
+                    trimmed.startsWith("|") && trimmed.endsWith("|") -> {
+                        numCounter = 0
+                        val rows = mutableListOf<List<String>>()
+                        while (i < bodyLines.size && bodyLines[i].trim().startsWith("|") && bodyLines[i].trim().endsWith("|")) {
+                            val rowText = bodyLines[i].trim().trim('|')
+                            if (rowText.replace("-", "").replace("|", "").isNotBlank()) {
+                                rows.add(rowText.split("|").map { it.trim() })
+                            }
+                            i++
+                        }
+                        if (rows.isNotEmpty()) {
+                            val rowsXml = rows.mapIndexed { rIdx, row ->
+                                val cellsXml = row.joinToString("") { cell ->
+                                    val runs = if (rIdx == 0) {
+                                        "<w:r><w:rPr><w:b/></w:rPr><w:t xml:space=\"preserve\">${escapeXml(stripInlineMarkupForPlain(cell))}</w:t></w:r>"
+                                    } else {
+                                        inlineMarkupToDocxRuns(cell)
+                                    }
+                                    "<w:tc><w:p>$runs</w:p></w:tc>"
+                                }
+                                "<w:tr>$cellsXml</w:tr>"
+                            }.joinToString("")
+                            xmlParts.add("<w:tbl><w:tblPr><w:tblBorders><w:top w:val=\"single\" w:sz=\"4\" w:color=\"94A3B8\"/><w:left w:val=\"single\" w:sz=\"4\" w:color=\"94A3B8\"/><w:bottom w:val=\"single\" w:sz=\"4\" w:color=\"94A3B8\"/><w:right w:val=\"single\" w:sz=\"4\" w:color=\"94A3B8\"/><w:insideH w:val=\"single\" w:sz=\"4\" w:color=\"CBD5E1\"/><w:insideV w:val=\"single\" w:sz=\"4\" w:color=\"CBD5E1\"/></w:tblBorders></w:tblPr>$rowsXml</w:tbl>")
+                        }
+                        continue
+                    }
+                    trimmedStart.startsWith("### ") -> {
+                        numCounter = 0
+                        xmlParts.add("<w:p><w:pPr>$jcXml$indXml</w:pPr>${inlineMarkupToDocxRuns(trimmedStart.removePrefix("### "), extraBold = true, sizeHalfPts = 26, colorHex = "4F46E5")}</w:p>")
+                    }
+                    trimmedStart.startsWith("## ") -> {
+                        numCounter = 0
+                        xmlParts.add("<w:p><w:pPr>$jcXml$indXml</w:pPr>${inlineMarkupToDocxRuns(trimmedStart.removePrefix("## "), extraBold = true, sizeHalfPts = 30)}</w:p>")
+                    }
+                    trimmedStart.startsWith("# ") -> {
+                        numCounter = 0
+                        xmlParts.add("<w:p><w:pPr>$jcXml$indXml</w:pPr>${inlineMarkupToDocxRuns(trimmedStart.removePrefix("# "), extraBold = true, sizeHalfPts = 36)}</w:p>")
+                    }
+                    trimmedStart.startsWith("> ") -> {
+                        numCounter = 0
+                        xmlParts.add("<w:p><w:pPr><w:pBdr><w:left w:val=\"single\" w:sz=\"18\" w:space=\"8\" w:color=\"5B4ED2\"/></w:pBdr><w:ind w:left=\"${360 + indent * 480}\"/>$jcXml</w:pPr>${inlineMarkupToDocxRuns(trimmedStart.removePrefix("> "), extraItalic = true, colorHex = "4B5563")}</w:p>")
+                    }
+                    trimmedStart.startsWith("- [x] ", ignoreCase = true) -> {
+                        numCounter = 0
+                        xmlParts.add("<w:p><w:pPr>$jcXml<w:ind w:left=\"${240 + indent * 480}\"/></w:pPr>${inlineMarkupToDocxRuns("☑ " + trimmedStart.substring(6))}</w:p>")
+                    }
+                    trimmedStart.startsWith("- [ ] ") -> {
+                        numCounter = 0
+                        xmlParts.add("<w:p><w:pPr>$jcXml<w:ind w:left=\"${240 + indent * 480}\"/></w:pPr>${inlineMarkupToDocxRuns("☐ " + trimmedStart.substring(6))}</w:p>")
+                    }
+                    trimmedStart.startsWith("- ") -> {
+                        numCounter = 0
+                        xmlParts.add("<w:p><w:pPr>$jcXml<w:ind w:left=\"${240 + indent * 480}\"/></w:pPr>${inlineMarkupToDocxRuns("• " + trimmedStart.removePrefix("- "))}</w:p>")
+                    }
+                    trimmedStart.matches(Regex("^\\d+\\.\\s.*")) -> {
+                        numCounter++
+                        val item = trimmedStart.replaceFirst(Regex("^\\d+\\.\\s+"), "")
+                        xmlParts.add("<w:p><w:pPr>$jcXml<w:ind w:left=\"${240 + indent * 480}\"/></w:pPr>${inlineMarkupToDocxRuns("$numCounter. $item")}</w:p>")
+                    }
+                    else -> {
+                        numCounter = 0
+                        xmlParts.add("<w:p><w:pPr>$jcXml$indXml</w:pPr>${inlineMarkupToDocxRuns(raw)}</w:p>")
+                    }
+                }
+                i++
             }
+
+            val paragraphsXml = xmlParts.joinToString("\n")
             val documentXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
                 |<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
                 |<w:body>
-                |<w:p><w:r><w:rPr><w:b/><w:sz w:val="32"/></w:rPr><w:t>$escapedTitle</w:t></w:r></w:p>
+                |<w:p><w:r><w:rPr><w:b/><w:sz w:val="40"/><w:color w:val="1E1B4B"/></w:rPr><w:t>$escapedTitle</w:t></w:r></w:p>
                 |$paragraphsXml
                 |</w:body>
                 |</w:document>""".trimMargin()
@@ -679,6 +713,107 @@ class FileVaultManager(
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    private fun stripInlineMarkupForPlain(input: String): String {
+        val linkRegex = Regex("\\[([^\\]]+)\\]\\((https?://[^)]+)\\)")
+        val colorOpenRegex = Regex("\\{\\{color:#[0-9A-Fa-f]{6,8}\\}\\}")
+        return input
+            .replace(linkRegex, "$1 ($2)")
+            .replace(colorOpenRegex, "")
+            .replace("{{/color}}", "")
+            .replace("{{sup}}", "")
+            .replace("{{/sup}}", "")
+            .replace("{{sub}}", "")
+            .replace("{{/sub}}", "")
+            .replace("**", "")
+            .replace("__", "")
+            .replace("~~", "")
+            .replace("==", "")
+            .replace("`", "")
+            .replace("_", "")
+    }
+
+    private fun inlineMarkupToDocxRuns(
+        input: String,
+        extraBold: Boolean = false,
+        extraItalic: Boolean = false,
+        sizeHalfPts: Int? = null,
+        colorHex: String? = null
+    ): String {
+        if (input.isEmpty()) return "<w:r><w:t></w:t></w:r>"
+        val sb = StringBuilder()
+        val colorOpenRegex = Regex("^\\{\\{color:#([0-9A-Fa-f]{6})(?:[0-9A-Fa-f]{2})?\\}\\}")
+        val linkRegex = Regex("^\\[([^\\]]+)\\]\\((https?://[^)]+)\\)")
+
+        fun emitRun(text: String, b: Boolean, it: Boolean, u: Boolean, s: Boolean, hi: Boolean, code: Boolean, sup: Boolean, sub: Boolean, col: String?) {
+            if (text.isEmpty()) return
+            val props = buildString {
+                if (b || extraBold) append("<w:b/>")
+                if (it || extraItalic) append("<w:i/>")
+                if (u) append("<w:u w:val=\"single\"/>")
+                if (s) append("<w:strike/>")
+                if (hi) append("<w:highlight w:val=\"yellow\"/>")
+                if (code) append("<w:rFonts w:ascii=\"Courier New\" w:hAnsi=\"Courier New\"/>")
+                if (sup) append("<w:vertAlign w:val=\"superscript\"/>")
+                if (sub) append("<w:vertAlign w:val=\"subscript\"/>")
+                if (sizeHalfPts != null) append("<w:sz w:val=\"$sizeHalfPts\"/>")
+                val resolvedCol = col ?: colorHex
+                if (resolvedCol != null) append("<w:color w:val=\"${resolvedCol.removePrefix("#")}\"/>")
+            }
+            val rPr = if (props.isNotEmpty()) "<w:rPr>$props</w:rPr>" else ""
+            sb.append("<w:r>$rPr<w:t xml:space=\"preserve\">${escapeXml(text)}</w:t></w:r>")
+        }
+
+        var idx = 0
+        var b = false; var it = false; var u = false; var s = false; var hi = false; var code = false; var sup = false; var sub = false
+        var activeCol: String? = null
+        val buf = StringBuilder()
+        fun flush() {
+            if (buf.isNotEmpty()) {
+                emitRun(buf.toString(), b, it, u, s, hi, code, sup, sub, activeCol)
+                buf.setLength(0)
+            }
+        }
+
+        while (idx < input.length) {
+            when {
+                input.startsWith("**", idx) -> { flush(); b = !b; idx += 2 }
+                input.startsWith("__", idx) -> { flush(); u = !u; idx += 2 }
+                input.startsWith("~~", idx) -> { flush(); s = !s; idx += 2 }
+                input.startsWith("==", idx) -> { flush(); hi = !hi; idx += 2 }
+                input.startsWith("`", idx) -> { flush(); code = !code; idx += 1 }
+                input.startsWith("{{sup}}", idx) -> { flush(); sup = true; idx += 7 }
+                input.startsWith("{{/sup}}", idx) -> { flush(); sup = false; idx += 8 }
+                input.startsWith("{{sub}}", idx) -> { flush(); sub = true; idx += 7 }
+                input.startsWith("{{/sub}}", idx) -> { flush(); sub = false; idx += 8 }
+                input.startsWith("{{/color}}", idx) -> { flush(); activeCol = null; idx += 10 }
+                input.startsWith("{{color:#", idx) -> {
+                    val m = colorOpenRegex.find(input.substring(idx))
+                    if (m != null) {
+                        flush()
+                        activeCol = m.groupValues[1].uppercase()
+                        idx += m.value.length
+                    } else {
+                        buf.append(input[idx]); idx++
+                    }
+                }
+                input[idx] == '_' -> { flush(); it = !it; idx += 1 }
+                input[idx] == '[' -> {
+                    val m = linkRegex.find(input.substring(idx))
+                    if (m != null) {
+                        flush()
+                        emitRun("${m.groupValues[1]} (${m.groupValues[2]})", b, it, true, s, hi, code, sup, sub, "2563EB")
+                        idx += m.value.length
+                    } else {
+                        buf.append(input[idx]); idx++
+                    }
+                }
+                else -> { buf.append(input[idx]); idx++ }
+            }
+        }
+        flush()
+        return sb.toString()
     }
 
     private fun escapeXml(input: String): String = input

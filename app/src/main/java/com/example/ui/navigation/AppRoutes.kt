@@ -8,7 +8,7 @@ sealed interface AppRoute {
     @Serializable data object Tasks : AppRoute
     @Serializable data object Settings : AppRoute
 
-    @Serializable data class CategoryDetails(val categoryId: String, val initialTab: Int = 0) : AppRoute
+    @Serializable data class CategoryDetails(val categoryId: String, val initialTab: Int = -1) : AppRoute
     @Serializable data class NoteEditor(
         val noteId: String? = null,
         val parentType: String,

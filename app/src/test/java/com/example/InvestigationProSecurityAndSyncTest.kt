@@ -24,6 +24,7 @@ import com.example.core.AppContainer
 import com.example.data.drive.DriveAuthManager
 import com.example.data.local.entity.ParentType
 import com.example.data.local.entity.TaskEntity
+import com.example.data.local.entity.VaultFileEntity
 import com.example.data.preferences.AppPreferences
 import com.example.data.preferences.CategoryViewMode
 import com.example.data.preferences.TaskViewMode
@@ -691,4 +692,287 @@ class InvestigationProSecurityAndSyncTest {
         assertEquals(TaskViewMode.BOARD, persisted.taskViewMode)
         assertFalse(persisted.openExternalAlwaysForPdfAndImages)
     }
+
+    @Test
+    fun `bijoy sutonnymj converts accurately to unicode bangla and skips english urls and unicode`() {
+        // Real SutonnyMJ samples -> proper Unicode Bengali
+        val samples = listOf(
+            "Avwg evsjvq Mvb MvB|" to "আমি বাংলায় গান গাই।",
+            "evsjv‡`k" to "বাংলাদেশ",
+            "†mvbvi evsjv" to "সোনার বাংলা",
+            "cÖwZ‡e`b" to "প্রতিবেদন",
+            "Z`šÍ" to "তদন্ত",
+            "wkÿv I cixÿv" to "শিক্ষা ও পরীক্ষা",
+            "Kg©KZ©v" to "কর্মকর্তা",
+            "Z‡_¨i" to "তথ্যের",
+            "m¤úwË" to "সম্পত্তি",
+            "†Kv‡U©" to "কোর্টে"
+        )
+        samples.forEach { (bijoy, expectedUnicode) ->
+            assertTrue("Should detect Bijoy: $bijoy", com.example.core.BijoyToUnicodeConverter.looksLikeBijoySutonny(bijoy))
+            val (converted, didConvert) = com.example.core.BijoyToUnicodeConverter.autoConvertIfBijoy(bijoy)
+            assertTrue("Should mark converted: $bijoy", didConvert)
+            assertEquals("Mismatch for $bijoy", expectedUnicode, converted)
+        }
+
+        // Normal English, URLs, numbers, and already-Unicode Bangla MUST NOT trigger auto-conversion
+        val untouched = listOf(
+            "Hello world, this is a normal English note.",
+            "https://example.com/report?id=123&page=4",
+            "Meeting notes #12 - Action items due Monday",
+            "আমি বাংলায় গান গাই।"
+        )
+        untouched.forEach { input ->
+            assertFalse("False positive detection for: $input", com.example.core.BijoyToUnicodeConverter.looksLikeBijoySutonny(input))
+            val (out, didConvert) = com.example.core.BijoyToUnicodeConverter.autoConvertIfBijoy(input)
+            assertFalse("Unexpected conversion for: $input", didConvert)
+            assertEquals(input, out)
+        }
+    }
+
+    @Test
+    fun `word style editor formats align indent divider quote color find replace roundtrip cleanly`() {
+        var editor = RichEditorState.fromMarkup("Alpha Beta Gamma", preserveCursorAtEnd = false)
+            .copy(selection = TextRange(0, 5))
+            .toggleInlineStyle(InlineStyleKind.STRIKE)
+            .toggleInlineStyle(InlineStyleKind.HIGHLIGHT)
+            .setTextColor("#DC2626")
+            .setLineAlign("CENTER")
+            .changeIndent(2)
+
+        val markup1 = editor.toMarkup()
+        assertTrue(markup1.startsWith("{align:CENTER} {indent:2} "))
+        assertTrue(markup1.contains("{{color:#DC2626}}"))
+        assertTrue(markup1.contains("~~"))
+        assertTrue(markup1.contains("=="))
+
+        // Round-trip through RichEditorState AND RichNoteParser
+        val reparsed = RichEditorState.fromMarkup(markup1)
+        assertEquals("Alpha Beta Gamma", reparsed.text)
+        assertEquals("CENTER", reparsed.lines[0].align)
+        assertEquals(2, reparsed.lines[0].indentLevel)
+        assertTrue(reparsed.spans.any { it.kind == InlineStyleKind.STRIKE && it.start == 0 && it.end == 5 })
+        assertTrue(reparsed.spans.any { it.kind == InlineStyleKind.HIGHLIGHT && it.start == 0 && it.end == 5 })
+        assertTrue(reparsed.spans.any { it.kind == InlineStyleKind.COLOR && it.url == "#DC2626" && it.start == 0 && it.end == 5 })
+
+        val doc = RichNoteParser.fromMarkup(markup1).copy(fontFamily = "SERIF", fontSizeScale = 1.2f)
+        assertEquals("SERIF", doc.fontFamily)
+        assertEquals(1.2f, doc.fontSizeScale, 0.001f)
+        assertEquals("CENTER", doc.blocks[0].align)
+        assertEquals(2, doc.blocks[0].indentLevel)
+        val preview = RichNoteParser.toPlainPreview(doc)
+        assertEquals("Alpha Beta Gamma", preview)
+
+        // Superscript & Subscript exclusivity + inline code
+        var sci = RichEditorState.fromMarkup("x2 + H2O")
+            .copy(selection = TextRange(1, 2))
+            .toggleInlineStyle(InlineStyleKind.SUPERSCRIPT)
+            .copy(selection = TextRange(6, 7))
+            .toggleInlineStyle(InlineStyleKind.SUBSCRIPT)
+        assertEquals("x{{sup}}2{{/sup}} + H{{sub}}2{{/sub}}O", sci.toMarkup())
+
+        // Quote + Divider + Find & Replace + Clear Formatting
+        var doc2 = RichEditorState.fromMarkup("> Important quote\n---\nOld word old")
+        assertEquals(EditorLineKind.QUOTE, doc2.lines[0].kind)
+        assertEquals(EditorLineKind.DIVIDER, doc2.lines[1].kind)
+        val (replaced, count) = doc2.findAndReplaceAll("old", "new", ignoreCase = true)
+        assertEquals(2, count)
+        assertTrue(replaced.text.contains("new word new"))
+
+        val cleared = reparsed.copy(selection = TextRange(0, reparsed.text.length)).clearFormattingAtSelection()
+        assertEquals("Alpha Beta Gamma", cleared.toMarkup())
+
+        // Auto-convert pasted Bijoy inside body editor
+        val base = RichEditorState.fromMarkup("")
+        val (pasted, converted) = base.detectAndConvertPastedBijoy(
+            TextFieldValue("evsjv‡`k", TextRange(8))
+        )
+        assertTrue(converted)
+        assertEquals("বাংলাদেশ", pasted.text)
+    }
+
+    @Test
+    fun `per category and per task heading only note preference persists independently`() = runBlocking {
+        val container = AppContainer(context)
+        val vm = MainViewModel(container)
+
+        vm.setNoteHeadingOnly(ParentType.CATEGORY.name, "cat-A", true)
+        vm.setNoteHeadingOnly(ParentType.CATEGORY.name, "cat-B", false)
+        vm.setNoteHeadingOnly(ParentType.TASK.name, "task-1", true)
+
+        val deadline = System.currentTimeMillis() + 3000L
+        var persisted = container.preferences.stateFlow.first()
+        while (
+            ("CATEGORY:cat-A" !in persisted.headingOnlyContainers ||
+                "TASK:task-1" !in persisted.headingOnlyContainers) &&
+            System.currentTimeMillis() < deadline
+        ) {
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
+            kotlinx.coroutines.delay(25)
+            persisted = container.preferences.stateFlow.first()
+        }
+        assertTrue("CATEGORY:cat-A" in persisted.headingOnlyContainers)
+        assertFalse("CATEGORY:cat-B" in persisted.headingOnlyContainers)
+        assertTrue("TASK:task-1" in persisted.headingOnlyContainers)
+    }
+
+    @Test
+    fun `bangla pdf exporter loads bundled bengali font and parses rich inline spans and layouts`() {
+        val font = androidx.core.content.res.ResourcesCompat.getFont(context, com.example.R.font.noto_sans_bengali)
+        assertTrue("Bundled noto_sans_bengali font should be accessible", font != null || context.resources.getIdentifier("noto_sans_bengali", "font", context.packageName) != 0)
+
+        val exporter = com.example.data.files.BanglaPdfExporter(context)
+        val spanned = exporter.parseInlineToSpannable(
+            "**বোল্ড** _ইটালিক_ __আন্ডারলাইন__ ~~কাটা~~ ==হাইলাইট== `code` H{{sub}}2{{/sub}}O X{{sup}}2{{/sup}} {{color:#DC2626}}লাল{{/color}} [লিংক](https://example.com) [🎙️ ভয়েস মেমো (01:05)](audio://VoiceMemo_1.m4a)"
+        )
+        val plain = spanned.toString()
+        assertTrue(plain.contains("বোল্ড"))
+        assertTrue(plain.contains("ইটালিক"))
+        assertTrue(plain.contains("আন্ডারলাইন"))
+        assertTrue(plain.contains("কাটা"))
+        assertTrue(plain.contains("হাইলাইট"))
+        assertTrue(plain.contains("code"))
+        assertTrue(plain.contains("H2O"))
+        assertTrue(plain.contains("X2"))
+        assertTrue(plain.contains("লাল"))
+        assertTrue(plain.contains("লিংক (https://example.com)"))
+        assertTrue(plain.contains("ভয়েস মেমো (01:05)"))
+        assertFalse(plain.contains("{{"))
+        assertFalse(plain.contains("**"))
+
+        assertTrue(spanned.getSpans(0, spanned.length, android.text.style.StyleSpan::class.java).size >= 2)
+        assertTrue(spanned.getSpans(0, spanned.length, android.text.style.UnderlineSpan::class.java).size >= 2)
+        assertTrue(spanned.getSpans(0, spanned.length, android.text.style.StrikethroughSpan::class.java).isNotEmpty())
+        assertTrue(spanned.getSpans(0, spanned.length, android.text.style.BackgroundColorSpan::class.java).size >= 2)
+        assertTrue(spanned.getSpans(0, spanned.length, android.text.style.SuperscriptSpan::class.java).isNotEmpty())
+        assertTrue(spanned.getSpans(0, spanned.length, android.text.style.SubscriptSpan::class.java).isNotEmpty())
+        assertTrue(spanned.getSpans(0, spanned.length, android.text.style.ForegroundColorSpan::class.java).size >= 3)
+
+        val paint = android.text.TextPaint().apply {
+            textSize = 11f
+            if (font != null) typeface = font
+        }
+        val layout = android.text.StaticLayout.Builder
+            .obtain(spanned, 0, spanned.length, paint, 220)
+            .build()
+        assertTrue(layout.lineCount >= 1)
+    }
+
+    @Test
+    fun `audio memo helpers detect audio files and format durations cleanly`() {
+        assertTrue(com.example.ui.components.isAudioMemoFile("VoiceMemo_20261218.m4a"))
+        assertTrue(com.example.ui.components.isAudioMemoFile("clip.mp3", "audio/mpeg"))
+        assertFalse(com.example.ui.components.isAudioMemoFile("report.pdf", "application/pdf"))
+        assertEquals("00:00", com.example.ui.components.formatDurationSeconds(0))
+        assertEquals("01:05", com.example.ui.components.formatDurationSeconds(65))
+        assertEquals("12:34", com.example.ui.components.formatDurationSeconds(754))
+    }
+
+    @Test
+    fun `resolveDefaultCategoryTab opens files tab only when category has files and no notes`() {
+        assertEquals(
+            1,
+            com.example.ui.screens.resolveDefaultCategoryTab(
+                hasNotes = false,
+                hasFiles = true,
+                explicitInitialTab = -1
+            )
+        )
+        assertEquals(
+            0,
+            com.example.ui.screens.resolveDefaultCategoryTab(
+                hasNotes = true,
+                hasFiles = true,
+                explicitInitialTab = -1
+            )
+        )
+        assertEquals(
+            0,
+            com.example.ui.screens.resolveDefaultCategoryTab(
+                hasNotes = true,
+                hasFiles = false,
+                explicitInitialTab = -1
+            )
+        )
+        assertEquals(
+            0,
+            com.example.ui.screens.resolveDefaultCategoryTab(
+                hasNotes = false,
+                hasFiles = false,
+                explicitInitialTab = -1
+            )
+        )
+        assertEquals(
+            1,
+            com.example.ui.screens.resolveDefaultCategoryTab(
+                hasNotes = true,
+                hasFiles = true,
+                explicitInitialTab = 1
+            )
+        )
+        assertEquals(
+            0,
+            com.example.ui.screens.resolveDefaultCategoryTab(
+                hasNotes = false,
+                hasFiles = true,
+                explicitInitialTab = 0
+            )
+        )
+    }
+
+    @Test
+    fun `buildDownloadedImageGallery includes only existing local images and preserves tapped index`() {
+        val dir = context.cacheDir.resolve("gallery_test_${System.nanoTime()}").apply { mkdirs() }
+        val imgFile1 = dir.resolve("one.jpg").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val imgFile2 = dir.resolve("two.png").apply { writeBytes(byteArrayOf(4, 5, 6)) }
+        val pdfFile = dir.resolve("doc.pdf").apply { writeBytes(byteArrayOf(7, 8, 9)) }
+
+        try {
+            fun makeFile(
+                id: String,
+                name: String,
+                ext: String,
+                mime: String,
+                localPath: String?
+            ) = VaultFileEntity(
+                id = id,
+                parentType = ParentType.CATEGORY.name,
+                parentId = "cat-gallery",
+                parentNumber = 1,
+                parentName = "Gallery",
+                userBaseName = name.substringBeforeLast('.'),
+                serialNumber = 1,
+                originalFilename = name,
+                displayName = name,
+                storageName = name,
+                extension = ext,
+                mimeType = mime,
+                sizeBytes = 3L,
+                localPath = localPath,
+                driveFileId = null,
+                createdAt = 1L,
+                updatedAt = 1L,
+                sha256Hash = "chk-$id"
+            )
+
+            val img1 = makeFile("img-1", "one.jpg", "jpg", "image/jpeg", imgFile1.absolutePath)
+            val cloudOnly = makeFile("img-cloud", "cloud.jpg", "jpg", "image/jpeg", null)
+            val missingLocal = makeFile("img-miss", "missing.jpg", "jpg", "image/jpeg", dir.resolve("nope.jpg").absolutePath)
+            val pdf = makeFile("pdf-1", "doc.pdf", "pdf", "application/pdf", pdfFile.absolutePath)
+            val img2 = makeFile("img-2", "two.png", "png", "image/png", imgFile2.absolutePath)
+
+            val allFiles = listOf(img1, cloudOnly, missingLocal, pdf, img2)
+            val (gallery, initialIdx) = com.example.ui.viewmodel.buildDownloadedImageGallery(
+                files = allFiles,
+                tappedFile = img2,
+                isImageFile = { it.mimeType.startsWith("image/") }
+            )
+
+            assertEquals(listOf("img-1", "img-2"), gallery.map { it.id })
+            assertEquals(1, initialIdx)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }
+

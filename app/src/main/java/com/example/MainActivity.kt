@@ -503,7 +503,11 @@ private fun InvestigationProShell(
                             onInsertImageToNote = { insertImageFileTarget = it },
                             onOpenNoteImage = { path, title -> mainViewModel.openNoteImageInViewer(path, title) },
                             onOpenExternalFile = { mainViewModel.openFileExternalOnly(it) },
-                            onPickCustomIconUri = { uri -> mainViewModel.importCategoryIconFromUri(uri) }
+                            onPickCustomIconUri = { uri -> mainViewModel.importCategoryIconFromUri(uri) },
+                            headingOnlyMode = "${ParentType.CATEGORY.name}:${route.categoryId}" in prefs.headingOnlyContainers,
+                            onToggleHeadingOnly = { headOnly ->
+                                mainViewModel.setNoteHeadingOnly(ParentType.CATEGORY.name, route.categoryId, headOnly)
+                            }
                         )
                     }
 
@@ -602,7 +606,11 @@ private fun InvestigationProShell(
                             onMoveFile = { moveFileTarget = it },
                             onInsertImageToNote = { insertImageFileTarget = it },
                             onOpenNoteImage = { path, title -> mainViewModel.openNoteImageInViewer(path, title) },
-                            onOpenExternalFile = { mainViewModel.openFileExternalOnly(it) }
+                            onOpenExternalFile = { mainViewModel.openFileExternalOnly(it) },
+                            headingOnlyMode = "${ParentType.TASK.name}:${route.taskId}" in prefs.headingOnlyContainers,
+                            onToggleHeadingOnly = { headOnly ->
+                                mainViewModel.setNoteHeadingOnly(ParentType.TASK.name, route.taskId, headOnly)
+                            }
                         )
                     }
 

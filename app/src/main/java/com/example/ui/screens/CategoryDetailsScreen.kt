@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -68,14 +69,24 @@ fun CategoryDetailsScreen(
     onInsertImageToNote: ((VaultFileEntity) -> Unit)? = null,
     onOpenNoteImage: ((String, String) -> Unit)? = null,
     onOpenExternalFile: ((VaultFileEntity) -> Unit)? = null,
-    onPickCustomIconUri: suspend (Uri) -> String? = { null }
+    onPickCustomIconUri: suspend (Uri) -> String? = { null },
+    headingOnlyMode: Boolean = false,
+    onToggleHeadingOnly: (Boolean) -> Unit = {}
 ) {
     if (category == null) {
         LaunchedEffect(Unit) { onBack() }
         return
     }
 
-    var selectedTab by remember { mutableIntStateOf(initialTab.coerceIn(0, 1)) }
+    var userSelectedTab by remember(category.id) { mutableStateOf(initialTab in 0..1) }
+    var selectedTab by remember(category.id) {
+        mutableIntStateOf(resolveDefaultCategoryTab(notes.isNotEmpty(), files.isNotEmpty(), initialTab))
+    }
+    LaunchedEffect(category.id, notes.isEmpty(), files.isEmpty(), userSelectedTab) {
+        if (!userSelectedTab) {
+            selectedTab = resolveDefaultCategoryTab(notes.isNotEmpty(), files.isNotEmpty(), -1)
+        }
+    }
     var showOverflow by remember { mutableStateOf(false) }
     var showEditDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
@@ -218,7 +229,7 @@ fun CategoryDetailsScreen(
                     ) {
                         Tab(
                             selected = selectedTab == 0,
-                            onClick = { selectedTab = 0 },
+                            onClick = { userSelectedTab = true; selectedTab = 0 },
                             selectedContentColor = MaterialTheme.colorScheme.primary,
                             unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             text = {
@@ -231,7 +242,7 @@ fun CategoryDetailsScreen(
                         )
                         Tab(
                             selected = selectedTab == 1,
-                            onClick = { selectedTab = 1 },
+                            onClick = { userSelectedTab = true; selectedTab = 1 },
                             selectedContentColor = MaterialTheme.colorScheme.primary,
                             unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             text = {
@@ -299,15 +310,25 @@ fun CategoryDetailsScreen(
                         }
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 84.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 84.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
+                            item(key = "cat_note_mode_toggle") {
+                                NoteDisplayModeToggleBar(
+                                    strings = strings,
+                                    noteCount = notes.size,
+                                    headingOnlyMode = headingOnlyMode,
+                                    onToggleHeadingOnly = onToggleHeadingOnly,
+                                    testTagPrefix = "cat_note_display"
+                                )
+                            }
                             items(notes, key = { it.id }) { note ->
                                 InlineNoteCard(
                                     strings = strings,
                                     note = note,
                                     selectionMode = noteSelectMode,
                                     isSelected = note.id in selectedNoteIds,
+                                    headingOnlyDefault = headingOnlyMode,
                                     onToggleSelect = {
                                         selectedNoteIds = if (note.id in selectedNoteIds) selectedNoteIds - note.id else selectedNoteIds + note.id
                                     },
@@ -400,6 +421,98 @@ fun CategoryDetailsScreen(
 }
 
 @Composable
+fun NoteDisplayModeToggleBar(
+    strings: AppStrings,
+    noteCount: Int,
+    headingOnlyMode: Boolean,
+    onToggleHeadingOnly: (Boolean) -> Unit,
+    testTagPrefix: String = "note_display"
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = "${strings.notesTab} ($noteCount)",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onBackground
+        )
+        Surface(
+            shape = RoundedCornerShape(50),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f))
+        ) {
+            Row(
+                modifier = Modifier.padding(3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                val fullActive = !headingOnlyMode
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (fullActive) MaterialTheme.colorScheme.primary else Color.Transparent,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(50))
+                        .clickable { onToggleHeadingOnly(false) }
+                        .testTag("${testTagPrefix}_full")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.Notes,
+                            contentDescription = strings.noteDisplayFull,
+                            tint = if (fullActive) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = strings.noteDisplayFull,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (fullActive) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                val headActive = headingOnlyMode
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (headActive) MaterialTheme.colorScheme.primary else Color.Transparent,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(50))
+                        .clickable { onToggleHeadingOnly(true) }
+                        .testTag("${testTagPrefix}_heading")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.Title,
+                            contentDescription = strings.noteDisplayHeadingOnly,
+                            tint = if (headActive) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = strings.noteDisplayHeadingOnly,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (headActive) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun InlineNoteCard(
     strings: AppStrings,
     note: NoteEntity,
@@ -413,9 +526,18 @@ fun InlineNoteCard(
     onToggleSelect: () -> Unit = {},
     onExportBundle: (() -> Unit)? = null,
     onMoveNote: (() -> Unit)? = null,
-    onOpenNoteImage: ((String, String) -> Unit)? = null
+    onOpenNoteImage: ((String, String) -> Unit)? = null,
+    headingOnlyDefault: Boolean = false
 ) {
     var showMenu by remember { mutableStateOf(false) }
+    var isExpanded by remember(note.id, headingOnlyDefault) { mutableStateOf(!headingOnlyDefault) }
+
+    val displayHeading = remember(note.title, note.plainTextPreview) {
+        note.title.ifBlank {
+            note.plainTextPreview.lineSequence().firstOrNull { it.isNotBlank() }?.take(60)
+                ?: "Untitled Note"
+        }
+    }
 
     Card(
         shape = RoundedCornerShape(16.dp),
@@ -424,13 +546,20 @@ fun InlineNoteCard(
             if (isSelected) 2.dp else 1.dp,
             if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
         ),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = !selectionMode) {
+                isExpanded = !isExpanded
+            }
     ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = if (isExpanded) 16.dp else 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 if (selectionMode) {
                     Checkbox(
@@ -440,18 +569,25 @@ fun InlineNoteCard(
                     )
                 }
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    if (note.title.isNotBlank()) {
-                        Text(
-                            text = note.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
+                    Text(
+                        text = displayHeading,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = if (isExpanded) Int.MAX_VALUE else 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                     Text(
                         text = DateFormatters.formatFriendlyTimestamp(note.updatedAt),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(onClick = { isExpanded = !isExpanded }) {
+                    Icon(
+                        imageVector = if (isExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                        contentDescription = if (isExpanded) "Collapse Note" else "Expand Note",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 Box {
@@ -467,6 +603,16 @@ fun InlineNoteCard(
                             text = { Text("Edit") },
                             leadingIcon = { Icon(Icons.Filled.Edit, null) },
                             onClick = { showMenu = false; onEdit() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(if (isExpanded) strings.noteDisplayHeadingOnly else strings.noteDisplayFull) },
+                            leadingIcon = {
+                                Icon(
+                                    if (isExpanded) Icons.Filled.UnfoldLess else Icons.Filled.UnfoldMore,
+                                    null
+                                )
+                            },
+                            onClick = { showMenu = false; isExpanded = !isExpanded }
                         )
                         if (onMoveNote != null) {
                             DropdownMenuItem(
@@ -501,11 +647,27 @@ fun InlineNoteCard(
                 }
             }
 
-            RichNoteInlineRenderer(
-                bodyJson = note.bodyJson,
-                onToggleCheckbox = onToggleCheckbox,
-                onOpenImage = onOpenNoteImage
-            )
+            if (isExpanded) {
+                RichNoteInlineRenderer(
+                    bodyJson = note.bodyJson,
+                    onToggleCheckbox = onToggleCheckbox,
+                    onOpenImage = onOpenNoteImage
+                )
+            }
         }
     }
 }
+
+internal fun resolveDefaultCategoryTab(
+    hasNotes: Boolean,
+    hasFiles: Boolean,
+    explicitInitialTab: Int = -1
+): Int {
+    if (explicitInitialTab in 0..1) return explicitInitialTab
+    return when {
+        hasNotes -> 0
+        hasFiles -> 1
+        else -> 0
+    }
+}
+

@@ -6,11 +6,16 @@ import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -33,16 +38,27 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.example.core.AppStrings
+import com.example.ui.components.AudioMemoPlayerDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+
+data class MediaViewerImageItem(
+    val title: String,
+    val localPath: String,
+    val onOpenExternal: (() -> Unit)? = null,
+    val onShare: (() -> Unit)? = null
+)
 
 data class MediaViewerTarget(
     val title: String,
     val localPath: String,
     val isPdf: Boolean,
+    val isAudio: Boolean = false,
     val onOpenExternal: (() -> Unit)? = null,
-    val onShare: (() -> Unit)? = null
+    val onShare: (() -> Unit)? = null,
+    val imageGallery: List<MediaViewerImageItem> = emptyList(),
+    val initialImageIndex: Int = 0
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -52,8 +68,48 @@ fun InAppMediaViewerDialog(
     target: MediaViewerTarget,
     onDismiss: () -> Unit
 ) {
-    val file = remember(target.localPath) { File(target.localPath) }
+    val isBn = strings.navHome == "হোম"
+    if (target.isAudio) {
+        AudioMemoPlayerDialog(
+            isBn = isBn,
+            title = target.title,
+            filePath = target.localPath,
+            onShare = target.onShare,
+            onDismiss = onDismiss
+        )
+        return
+    }
+
+    val hasSwipeGallery = !target.isPdf && target.imageGallery.size > 1
+    val pagerState = rememberPagerState(
+        initialPage = if (hasSwipeGallery) target.initialImageIndex.coerceIn(0, target.imageGallery.lastIndex) else 0,
+        pageCount = { if (hasSwipeGallery) target.imageGallery.size else 1 }
+    )
+    var currentPageZoomed by remember { mutableStateOf(false) }
+
+    val activeImageItem = if (hasSwipeGallery) {
+        target.imageGallery[pagerState.currentPage.coerceIn(0, target.imageGallery.lastIndex)]
+    } else null
+    val activeTitle = activeImageItem?.title ?: target.title
+    val activePath = activeImageItem?.localPath ?: target.localPath
+    val activeOpenExternal = activeImageItem?.onOpenExternal ?: target.onOpenExternal
+    val activeShare = activeImageItem?.onShare ?: target.onShare
+
+    val file = remember(activePath) { File(activePath) }
     var pageCount by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(pagerState.currentPage) {
+        currentPageZoomed = false
+    }
+
+    LaunchedEffect(target.localPath, hasSwipeGallery, target.imageGallery.size, target.initialImageIndex) {
+        if (hasSwipeGallery) {
+            val desired = target.initialImageIndex.coerceIn(0, target.imageGallery.lastIndex)
+            if (pagerState.currentPage != desired) {
+                pagerState.scrollToPage(desired)
+            }
+        }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -83,7 +139,7 @@ fun InAppMediaViewerDialog(
                     title = {
                         Column {
                             Text(
-                                text = target.title.ifBlank { if (target.isPdf) "PDF Document" else "Image Preview" },
+                                text = activeTitle.ifBlank { if (target.isPdf) "PDF Document" else "Image Preview" },
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
@@ -95,11 +151,18 @@ fun InAppMediaViewerDialog(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = Color.White.copy(alpha = 0.72f)
                                 )
+                            } else if (hasSwipeGallery) {
+                                Text(
+                                    text = "${pagerState.currentPage + 1} / ${target.imageGallery.size}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.78f),
+                                    modifier = Modifier.testTag("media_viewer_gallery_counter")
+                                )
                             }
                         }
                     },
                     actions = {
-                        target.onOpenExternal?.let { openExt ->
+                        activeOpenExternal?.let { openExt ->
                             IconButton(
                                 onClick = openExt,
                                 modifier = Modifier.testTag("media_viewer_external_btn")
@@ -107,7 +170,7 @@ fun InAppMediaViewerDialog(
                                 Icon(Icons.Filled.OpenInNew, contentDescription = strings.openExternalApp)
                             }
                         }
-                        target.onShare?.let { share ->
+                        activeShare?.let { share ->
                             IconButton(
                                 onClick = share,
                                 modifier = Modifier.testTag("media_viewer_share_btn")
@@ -126,7 +189,44 @@ fun InAppMediaViewerDialog(
                     .background(Color(0xFF0F172A)),
                 contentAlignment = Alignment.Center
             ) {
-                if (!file.exists()) {
+                if (hasSwipeGallery) {
+                    HorizontalPager(
+                        state = pagerState,
+                        userScrollEnabled = !currentPageZoomed,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("media_viewer_pager")
+                    ) { pageIndex ->
+                        val item = target.imageGallery[pageIndex]
+                        val itemFile = remember(item.localPath) { File(item.localPath) }
+                        if (!itemFile.exists()) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxSize().wrapContentSize(Alignment.Center).padding(24.dp)
+                            ) {
+                                Icon(Icons.Filled.BrokenImage, null, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(48.dp))
+                                Text("Local file not found on device.", color = Color.White)
+                            }
+                        } else {
+                            InAppImageViewerBody(
+                                file = itemFile,
+                                title = item.title,
+                                hintText = if (isBn) {
+                                    "${pageIndex + 1} / ${target.imageGallery.size}  •  সোয়াইপ বা জুম করুন"
+                                } else {
+                                    "${pageIndex + 1} / ${target.imageGallery.size}  •  Swipe or pinch to zoom"
+                                },
+                                isActivePage = pagerState.currentPage == pageIndex,
+                                onZoomChanged = { zoomed ->
+                                    if (pagerState.currentPage == pageIndex) {
+                                        currentPageZoomed = zoomed
+                                    }
+                                }
+                            )
+                        }
+                    }
+                } else if (!file.exists()) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -143,7 +243,11 @@ fun InAppMediaViewerDialog(
                         onOpenExternal = target.onOpenExternal
                     )
                 } else {
-                    InAppImageViewerBody(file = file, title = target.title)
+                    InAppImageViewerBody(
+                        file = file,
+                        title = target.title,
+                        hintText = if (isBn) "জুম করতে পিঞ্চ বা ডাবল-ট্যাপ করুন" else "Pinch or double-tap to zoom"
+                    )
                 }
             }
         }
@@ -151,14 +255,31 @@ fun InAppMediaViewerDialog(
 }
 
 @Composable
-private fun InAppImageViewerBody(file: File, title: String) {
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
+private fun InAppImageViewerBody(
+    file: File,
+    title: String,
+    hintText: String = "Pinch or double-tap to zoom",
+    isActivePage: Boolean = true,
+    onZoomChanged: (Boolean) -> Unit = {}
+) {
+    var scale by remember(file.absolutePath) { mutableFloatStateOf(1f) }
+    var offset by remember(file.absolutePath) { mutableStateOf(Offset.Zero) }
+
+    LaunchedEffect(isActivePage) {
+        if (!isActivePage && scale != 1f) {
+            scale = 1f
+            offset = Offset.Zero
+        }
+    }
+
+    LaunchedEffect(scale) {
+        onZoomChanged(scale > 1.02f)
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .pointerInput(Unit) {
+            .pointerInput(file.absolutePath) {
                 detectTapGestures(
                     onDoubleTap = {
                         if (scale > 1.2f) {
@@ -170,18 +291,31 @@ private fun InAppImageViewerBody(file: File, title: String) {
                     }
                 )
             }
-            .pointerInput(Unit) {
-                detectTransformGestures { _, pan, zoom, _ ->
-                    val newScale = (scale * zoom).coerceIn(1f, 5f)
-                    scale = newScale
-                    offset = if (newScale > 1f) {
-                        Offset(
-                            x = (offset.x + pan.x).coerceIn(-1200f, 1200f),
-                            y = (offset.y + pan.y).coerceIn(-1600f, 1600f)
-                        )
-                    } else {
-                        Offset.Zero
-                    }
+            .pointerInput(file.absolutePath) {
+                // Only consume 1-finger drag when zoomed in so HorizontalPager can swipe cleanly at 1x zoom
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    do {
+                        val event = awaitPointerEvent()
+                        val pointerCount = event.changes.count { it.pressed }
+                        if (pointerCount >= 2 || scale > 1.02f) {
+                            val zoomChange = event.calculateZoom()
+                            val panChange = event.calculatePan()
+                            val nextScale = (scale * zoomChange).coerceIn(1f, 5f)
+                            scale = nextScale
+                            offset = if (nextScale > 1.02f) {
+                                Offset(
+                                    x = (offset.x + panChange.x).coerceIn(-1200f, 1200f),
+                                    y = (offset.y + panChange.y).coerceIn(-1600f, 1600f)
+                                )
+                            } else {
+                                Offset.Zero
+                            }
+                            if (pointerCount >= 2 || zoomChange != 1f || panChange != Offset.Zero) {
+                                event.changes.forEach { it.consume() }
+                            }
+                        }
+                    } while (event.changes.any { it.pressed })
                 }
             },
         contentAlignment = Alignment.Center
@@ -200,7 +334,7 @@ private fun InAppImageViewerBody(file: File, title: String) {
                 )
         )
 
-        if (scale == 1f) {
+        if (scale <= 1.02f) {
             Surface(
                 color = Color.Black.copy(alpha = 0.55f),
                 shape = RoundedCornerShape(50),
@@ -209,7 +343,7 @@ private fun InAppImageViewerBody(file: File, title: String) {
                     .padding(bottom = 18.dp)
             ) {
                 Text(
-                    text = "Pinch or double-tap to zoom",
+                    text = hintText,
                     style = MaterialTheme.typography.labelSmall,
                     color = Color.White.copy(alpha = 0.85f),
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)

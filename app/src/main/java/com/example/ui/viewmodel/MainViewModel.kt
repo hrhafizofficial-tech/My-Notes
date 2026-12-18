@@ -470,7 +470,10 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
     private fun launchReadyFile(file: VaultFileEntity) {
         val isImage = container.fileVaultManager.isImageFile(file)
         val isPdf = container.fileVaultManager.isPdfFile(file)
-        if (isImage || isPdf) {
+        val isAudio = com.example.ui.components.isAudioMemoFile(file.displayName, file.mimeType)
+        if (isAudio) {
+            openVaultFileInBuiltInViewer(file, isAudio = true)
+        } else if (isImage || isPdf) {
             val preferExternal = preferencesState.value.openExternalAlwaysForPdfAndImages
             if (preferExternal) {
                 val extRes = container.fileVaultManager.openFileInExternalApp(file)
@@ -488,12 +491,29 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
         }
     }
 
-    private fun openVaultFileInBuiltInViewer(file: VaultFileEntity) {
+    private fun openVaultFileInBuiltInViewer(file: VaultFileEntity, isAudio: Boolean = false) {
         val path = file.localPath ?: return
-        _activeMediaViewer.value = MediaViewerTarget(
+        val isImage = !isAudio && container.fileVaultManager.isImageFile(file)
+        if (!isImage) {
+            _activeMediaViewer.value = MediaViewerTarget(
+                title = file.displayName,
+                localPath = path,
+                isPdf = !isAudio && container.fileVaultManager.isPdfFile(file),
+                isAudio = isAudio,
+                onOpenExternal = {
+                    val extRes = container.fileVaultManager.openFileInExternalApp(file)
+                    if (extRes.isFailure) {
+                        emitMessage(extRes.exceptionOrNull()?.message ?: "No external viewer installed")
+                    }
+                },
+                onShare = { container.fileVaultManager.shareFiles(listOf(file)) }
+            )
+            return
+        }
+
+        val tappedItem = com.example.ui.screens.MediaViewerImageItem(
             title = file.displayName,
             localPath = path,
-            isPdf = container.fileVaultManager.isPdfFile(file),
             onOpenExternal = {
                 val extRes = container.fileVaultManager.openFileInExternalApp(file)
                 if (extRes.isFailure) {
@@ -502,6 +522,49 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
             },
             onShare = { container.fileVaultManager.shareFiles(listOf(file)) }
         )
+        _activeMediaViewer.value = MediaViewerTarget(
+            title = file.displayName,
+            localPath = path,
+            isPdf = false,
+            isAudio = false,
+            onOpenExternal = tappedItem.onOpenExternal,
+            onShare = tappedItem.onShare,
+            imageGallery = listOf(tappedItem),
+            initialImageIndex = 0
+        )
+
+        viewModelScope.launch {
+            val siblings = runCatching {
+                db.vaultFileDao().getForParentSync(file.parentType, file.parentId)
+            }.getOrDefault(listOf(file))
+            val (galleryFiles, initialIdx) = buildDownloadedImageGallery(
+                files = siblings,
+                tappedFile = file,
+                isImageFile = { container.fileVaultManager.isImageFile(it) }
+            )
+            if (galleryFiles.size <= 1) return@launch
+            val current = _activeMediaViewer.value ?: return@launch
+            if (current.isPdf || current.isAudio || current.localPath != path) return@launch
+            val galleryItems = galleryFiles.map { imgFile ->
+                com.example.ui.screens.MediaViewerImageItem(
+                    title = imgFile.displayName,
+                    localPath = imgFile.localPath!!,
+                    onOpenExternal = {
+                        val extRes = container.fileVaultManager.openFileInExternalApp(imgFile)
+                        if (extRes.isFailure) {
+                            emitMessage(extRes.exceptionOrNull()?.message ?: "No external viewer installed")
+                        }
+                    },
+                    onShare = { container.fileVaultManager.shareFiles(listOf(imgFile)) }
+                )
+            }
+            _activeMediaViewer.value = current.copy(
+                onOpenExternal = galleryItems.getOrNull(initialIdx)?.onOpenExternal ?: tappedItem.onOpenExternal,
+                onShare = galleryItems.getOrNull(initialIdx)?.onShare ?: tappedItem.onShare,
+                imageGallery = galleryItems,
+                initialImageIndex = initialIdx
+            )
+        }
     }
 
     fun downloadOnlyFile(file: VaultFileEntity) {
@@ -1214,6 +1277,12 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
         viewModelScope.launch { container.preferences.updateCategoryViewMode(mode) }
     }
 
+    fun setNoteHeadingOnly(parentType: String, parentId: String, headingOnly: Boolean) {
+        viewModelScope.launch {
+            container.preferences.setContainerHeadingOnly("$parentType:$parentId", headingOnly)
+        }
+    }
+
     fun updateSyncPrefsWithContext(
         context: android.content.Context,
         textMobile: Boolean,
@@ -1334,3 +1403,23 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
         }
     }
 }
+
+internal fun buildDownloadedImageGallery(
+    files: List<VaultFileEntity>,
+    tappedFile: VaultFileEntity,
+    isImageFile: (VaultFileEntity) -> Boolean
+): Pair<List<VaultFileEntity>, Int> {
+    val downloadedImages = files.filter { candidate ->
+        isImageFile(candidate) && candidate.localPath != null && File(candidate.localPath).exists()
+    }
+    if (downloadedImages.isEmpty()) {
+        return listOf(tappedFile) to 0
+    }
+    val idx = downloadedImages.indexOfFirst { it.id == tappedFile.id }
+    return if (idx >= 0) {
+        downloadedImages to idx
+    } else {
+        listOf(tappedFile) + downloadedImages to 0
+    }
+}
+

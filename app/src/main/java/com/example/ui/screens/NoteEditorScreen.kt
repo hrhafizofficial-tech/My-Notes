@@ -1,28 +1,30 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.speech.RecognizerIntent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
-import androidx.compose.material.icons.automirrored.filled.Redo
-import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -30,24 +32,35 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.AppStrings
+import com.example.core.BijoyToUnicodeConverter
 import com.example.data.local.entity.SyncState
-import com.example.ui.components.EditorLineKind
-import com.example.ui.components.InlineStyleKind
+import com.example.ui.components.AudioMemoPlayerDialog
+import com.example.ui.components.OcrResultDialog
+import com.example.ui.components.OfflineTextRecognizer
 import com.example.ui.components.RichEditorState
 import com.example.ui.components.RichNoteInlineRenderer
 import com.example.ui.components.RichNoteParser
+import com.example.ui.components.VoiceMemoRecorder
 import com.example.ui.components.WysiwygListVisualTransformation
+import com.example.ui.components.formatDurationSeconds
 import com.example.ui.viewmodel.LocalSaveStatus
 import com.example.ui.viewmodel.NoteEditorViewModel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NoteEditorScreen(
     strings: AppStrings,
@@ -60,6 +73,8 @@ fun NoteEditorScreen(
 ) {
     val context = LocalContext.current
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(noteId, parentType, parentId) {
         viewModel.loadNote(noteId, parentType, parentId)
@@ -69,6 +84,8 @@ fun NoteEditorScreen(
     var showExitFailedDialog by remember { mutableStateOf(false) }
     var showLinkDialog by remember { mutableStateOf(false) }
     var showTableDialog by remember { mutableStateOf(false) }
+    var showColorDialog by remember { mutableStateOf(false) }
+    var showFindReplaceDialog by remember { mutableStateOf(false) }
     var titleFocused by remember { mutableStateOf(false) }
     var bodyFocused by remember { mutableStateOf(false) }
     val bodyFocusRequester = remember { FocusRequester() }
@@ -104,13 +121,28 @@ fun NoteEditorScreen(
         editorState.detectActiveFormats()
     }
 
+    val wordCount by remember(editorState.text) {
+        derivedStateOf {
+            editorState.text.trim().takeIf { it.isNotEmpty() }?.split(Regex("\\s+"))?.size ?: 0
+        }
+    }
+    val charCount by remember(editorState.text) {
+        derivedStateOf { editorState.text.length }
+    }
+    val lineCount by remember(editorState.text) {
+        derivedStateOf {
+            if (editorState.text.isEmpty()) 0 else editorState.text.count { it == '\n' } + 1
+        }
+    }
+
     val primaryColor = MaterialTheme.colorScheme.primary
     val mutedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-    val bodyFieldValue = remember(editorState, primaryColor, mutedTextColor) {
+    val bodyFieldValue = remember(editorState, primaryColor, mutedTextColor, state.fontSizeScale) {
         editorState.toTextFieldValue(
             primaryColor = primaryColor,
             linkColor = primaryColor,
-            mutedTextColor = mutedTextColor
+            mutedTextColor = mutedTextColor,
+            fontSizeScale = state.fontSizeScale
         )
     }
     val listVisualTransformation = remember(editorState.lines, primaryColor) {
@@ -118,6 +150,140 @@ fun NoteEditorScreen(
             lines = editorState.lines,
             accentColor = primaryColor
         )
+    }
+    val resolvedFontFamily = remember(state.fontFamily) {
+        when (state.fontFamily.uppercase()) {
+            "SERIF" -> FontFamily.Serif
+            "MONO" -> FontFamily.Monospace
+            else -> FontFamily.SansSerif
+        }
+    }
+    val resolvedAlign = remember(activeFormats.align) {
+        when (activeFormats.align.uppercase()) {
+            "CENTER" -> TextAlign.Center
+            "RIGHT" -> TextAlign.End
+            "JUSTIFY" -> TextAlign.Justify
+            else -> TextAlign.Start
+        }
+    }
+
+    val isBn = strings.navHome == "হোম"
+    val voiceRecorder = remember(context) { VoiceMemoRecorder(context) }
+    var isRecordingAudio by remember { mutableStateOf(false) }
+    var recordingSeconds by remember { mutableIntStateOf(0) }
+    var lastRecordedMemo by remember { mutableStateOf<File?>(null) }
+    var showAudioPlayerDialog by remember { mutableStateOf(false) }
+    var ocrInProgress by remember { mutableStateOf(false) }
+    var ocrExtractedText by remember { mutableStateOf<String?>(null) }
+
+    DisposableEffect(voiceRecorder) {
+        onDispose {
+            if (voiceRecorder.isRecording) voiceRecorder.cancelRecording()
+        }
+    }
+
+    LaunchedEffect(isRecordingAudio) {
+        if (isRecordingAudio) {
+            recordingSeconds = 0
+            while (isRecordingAudio) {
+                delay(1000)
+                recordingSeconds++
+            }
+        }
+    }
+
+    val startVoiceMemoRecording: () -> Unit = {
+        val res = voiceRecorder.startRecording()
+        res.onSuccess {
+            isRecordingAudio = true
+        }.onFailure { err ->
+            scope.launch {
+                snackbarHostState.showSnackbar(
+                    if (isBn) "রেকর্ডিং শুরু করা যায়নি: ${err.message ?: "ত্রুটি"}"
+                    else "Could not start recording: ${err.message ?: "error"}"
+                )
+            }
+        }
+    }
+
+    val stopAndSaveVoiceMemo: () -> Unit = {
+        val recordedFile = voiceRecorder.stopRecording()
+        val elapsed = recordingSeconds.coerceAtLeast(1)
+        isRecordingAudio = false
+        if (recordedFile != null) {
+            lastRecordedMemo = recordedFile
+            viewModel.saveAudioMemoToVault(recordedFile, elapsed, isBn) { snippet, savedFile ->
+                applyEditorChange(editorState.insertBlockText(snippet, ensureOwnLine = true), true)
+                scope.launch {
+                    val res = snackbarHostState.showSnackbar(
+                        message = if (isBn) "ভয়েস মেমো সেভ ও ভল্টে যুক্ত হয়েছে।" else "Voice memo saved & attached to Vault.",
+                        actionLabel = if (isBn) "শুনুন" else "Play"
+                    )
+                    if (res == SnackbarResult.ActionPerformed) {
+                        lastRecordedMemo = savedFile
+                        showAudioPlayerDialog = true
+                    }
+                }
+            }
+        } else {
+            scope.launch {
+                snackbarHostState.showSnackbar(
+                    if (isBn) "রেকর্ডিং খালি ছিল।" else "Recording was empty."
+                )
+            }
+        }
+    }
+
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            startVoiceMemoRecording()
+        } else {
+            scope.launch {
+                snackbarHostState.showSnackbar(
+                    if (isBn) "ভয়েস মেমোর জন্য মাইক্রোফোন অনুমতি প্রয়োজন।" else "Microphone permission is required for voice memos."
+                )
+            }
+        }
+    }
+
+    val speechLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val matches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+            val spoken = matches?.firstOrNull()?.trim().orEmpty()
+            if (spoken.isNotEmpty()) {
+                applyEditorChange(editorState.insertBlockText("$spoken ", ensureOwnLine = false), true)
+            }
+        }
+    }
+
+    val ocrImagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            ocrInProgress = true
+            scope.launch {
+                val res = OfflineTextRecognizer.recognizeFromUri(context, uri)
+                ocrInProgress = false
+                res.onSuccess { extracted ->
+                    if (extracted.isBlank()) {
+                        snackbarHostState.showSnackbar(
+                            if (isBn) "ছবিতে কোনো ইংরেজি/সংখ্যা লেখা পাওয়া যায়নি। বাংলার জন্য ভয়েস টাইপিং ব্যবহার করুন।"
+                            else "No English/Latin text found in image. Use Voice Typing for Bangla."
+                        )
+                    } else {
+                        ocrExtractedText = extracted
+                    }
+                }.onFailure { err ->
+                    snackbarHostState.showSnackbar(
+                        if (isBn) "OCR ব্যর্থ: ${err.message ?: "ত্রুটি"}" else "OCR failed: ${err.message ?: "error"}"
+                    )
+                }
+            }
+        }
     }
 
     val imagePicker = rememberLauncherForActivityResult(
@@ -131,6 +297,10 @@ fun NoteEditorScreen(
     }
 
     val handleExit: () -> Unit = {
+        if (isRecordingAudio) {
+            voiceRecorder.cancelRecording()
+            isRecordingAudio = false
+        }
         viewModel.saveNow(enqueueCloud = true) { saved ->
             if (saved) {
                 onNavigateBack()
@@ -142,11 +312,10 @@ fun NoteEditorScreen(
 
     BackHandler { handleExit() }
 
-    val isBn = strings.navHome == "হোম"
-
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -170,7 +339,7 @@ fun NoteEditorScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = { previewMode = !previewMode }) {
+                    IconButton(onClick = { previewMode = !previewMode }, modifier = Modifier.testTag("note_preview_btn")) {
                         Icon(
                             if (previewMode) Icons.Filled.Edit else Icons.Filled.Visibility,
                             contentDescription = "Toggle Preview",
@@ -202,11 +371,11 @@ fun NoteEditorScreen(
                 .padding(innerPadding)
                 .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
         ) {
-            // Status Pill Strip (Saved + Cloud Pending + "লোকাল সেভ সম্পন্ন")
+            // Status Pill Strip (Saved + Cloud Pending)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -235,16 +404,13 @@ fun NoteEditorScreen(
                         )
                     }
 
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = savePillBg
-                    ) {
+                    Surface(shape = RoundedCornerShape(50), color = savePillBg) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Icon(saveIcon, contentDescription = null, tint = savePillFg, modifier = Modifier.size(14.dp))
+                            Icon(saveIcon, contentDescription = null, tint = savePillFg, modifier = Modifier.size(13.dp))
                             Text(
                                 text = saveLabel,
                                 style = MaterialTheme.typography.labelMedium,
@@ -257,12 +423,9 @@ fun NoteEditorScreen(
                     val isSynced = state.cloudSyncState == SyncState.SYNCED
                     val cloudBg = if (isSynced) MaterialTheme.colorScheme.primaryContainer else Color(0xFFE8EEF5)
                     val cloudFg = if (isSynced) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = cloudBg
-                    ) {
+                    Surface(shape = RoundedCornerShape(50), color = cloudBg) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
@@ -270,7 +433,7 @@ fun NoteEditorScreen(
                                 if (isSynced) Icons.Filled.CloudDone else Icons.Filled.CloudQueue,
                                 contentDescription = null,
                                 tint = cloudFg,
-                                modifier = Modifier.size(14.dp)
+                                modifier = Modifier.size(13.dp)
                             )
                             Text(
                                 text = if (isSynced) strings.synced else strings.cloudPending,
@@ -295,131 +458,157 @@ fun NoteEditorScreen(
                 )
             }
 
-            // Always-Visible Pinned Full Formatting Toolbar (Never hidden by keyboard!)
+            // Always-Visible Pinned Word-Style 2-Row Formatting Ribbon
             if (!previewMode) {
+                WordStyleEditorToolbar(
+                    strings = strings,
+                    isBn = isBn,
+                    canUndo = state.canUndo,
+                    canRedo = state.canRedo,
+                    fontFamily = state.fontFamily,
+                    fontSizeScale = state.fontSizeScale,
+                    activeFormats = activeFormats,
+                    onUndo = { viewModel.undo() },
+                    onRedo = { viewModel.redo() },
+                    onToggleLineKind = { kind -> applyEditorChange(editorState.toggleLineKind(kind), true) },
+                    onToggleChecklistDone = { applyEditorChange(editorState.toggleChecklistCheckedAtSelection(), true) },
+                    onToggleInline = { style -> applyEditorChange(editorState.toggleInlineStyle(style), true) },
+                    onSetAlign = { align -> applyEditorChange(editorState.setLineAlign(align), true) },
+                    onChangeIndent = { delta -> applyEditorChange(editorState.changeIndent(delta), true) },
+                    onCycleFontFamily = {
+                        val nextFont = when (state.fontFamily.uppercase()) {
+                            "SANS" -> "SERIF"
+                            "SERIF" -> "MONO"
+                            else -> "SANS"
+                        }
+                        viewModel.updateFontFamily(nextFont)
+                    },
+                    onChangeFontSize = { nextScale -> viewModel.updateFontSizeScale(nextScale) },
+                    onClearFormatting = { applyEditorChange(editorState.clearFormattingAtSelection(), true) },
+                    onInsertDivider = { applyEditorChange(editorState.insertDivider(), true) },
+                    onInsertTimestamp = {
+                        val stamp = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date())
+                        applyEditorChange(editorState.insertBlockText(stamp, ensureOwnLine = false), true)
+                    },
+                    onOpenColorPicker = { showColorDialog = true },
+                    onOpenTableDialog = { showTableDialog = true },
+                    onOpenLinkDialog = { showLinkDialog = true },
+                    onOpenImagePicker = {
+                        imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    },
+                    onOpenFindReplace = { showFindReplaceDialog = true },
+                    isRecordingAudio = isRecordingAudio,
+                    onVoiceTyping = {
+                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (isBn) "bn-BD" else "en-US")
+                            putExtra(RecognizerIntent.EXTRA_PROMPT, if (isBn) "কথা বলুন..." else "Speak now...")
+                        }
+                        runCatching {
+                            speechLauncher.launch(intent)
+                        }.onFailure {
+                            scope.launch {
+                                snackbarHostState.showSnackbar(
+                                    if (isBn) "এই ডিভাইসে ভয়েস টাইপিং সুবিধা পাওয়া যায়নি।"
+                                    else "Voice typing service unavailable on this device."
+                                )
+                            }
+                        }
+                    },
+                    onToggleAudioMemo = {
+                        if (isRecordingAudio) {
+                            stopAndSaveVoiceMemo()
+                        } else {
+                            val granted = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.RECORD_AUDIO
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (granted) startVoiceMemoRecording()
+                            else audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    },
+                    onScanOcr = {
+                        ocrImagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    },
+                    onConvertBijoy = {
+                        val (next, changed) = editorState.convertBijoyInSelectionOrAll()
+                        if (changed) {
+                            applyEditorChange(next, true)
+                            scope.launch {
+                                snackbarHostState.showSnackbar(strings.bijoyConvertedToast)
+                            }
+                        } else {
+                            scope.launch {
+                                snackbarHostState.showSnackbar(
+                                    if (isBn) "রূপান্তরের জন্য বিজয় (SutonnyMJ) লেখা পাওয়া যায়নি।"
+                                    else "No Bijoy (SutonnyMJ) text detected to convert."
+                                )
+                            }
+                        }
+                    }
+                )
+            }
+
+            if (isRecordingAudio) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .padding(bottom = 8.dp)
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 6.dp)
+                        .testTag("audio_recording_banner")
                 ) {
-                    FlowRow(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        ToolbarActionIcon(
-                            enabled = state.canUndo,
-                            contentDescription = "Undo",
-                            testTag = "toolbar_undo",
-                            onClick = { viewModel.undo() }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Undo", modifier = Modifier.size(20.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .background(MaterialTheme.colorScheme.error, CircleShape)
+                            )
+                            Text(
+                                text = (if (isBn) "রেকর্ডিং চলছে... " else "Recording... ") + formatDurationSeconds(recordingSeconds),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
                         }
-                        ToolbarActionIcon(
-                            enabled = state.canRedo,
-                            contentDescription = "Redo",
-                            testTag = "toolbar_redo",
-                            onClick = { viewModel.redo() }
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "Redo", modifier = Modifier.size(20.dp))
-                        }
-                        ToolbarChip("H1", active = activeFormats.isH1, testTag = "toolbar_h1") {
-                            applyEditorChange(editorState.toggleLineKind(EditorLineKind.H1), true)
-                        }
-                        ToolbarChip("H2", active = activeFormats.isH2, testTag = "toolbar_h2") {
-                            applyEditorChange(editorState.toggleLineKind(EditorLineKind.H2), true)
-                        }
-                        ToolbarChip("H3", active = activeFormats.isH3, testTag = "toolbar_h3") {
-                            applyEditorChange(editorState.toggleLineKind(EditorLineKind.H3), true)
-                        }
-                        ToolbarChip(
-                            label = "B",
-                            active = activeFormats.isBold,
-                            fontWeight = FontWeight.ExtraBold,
-                            testTag = "toolbar_bold"
-                        ) {
-                            applyEditorChange(editorState.toggleInlineStyle(InlineStyleKind.BOLD), true)
-                        }
-                        ToolbarChip(
-                            label = "I",
-                            active = activeFormats.isItalic,
-                            fontStyle = FontStyle.Italic,
-                            testTag = "toolbar_italic"
-                        ) {
-                            applyEditorChange(editorState.toggleInlineStyle(InlineStyleKind.ITALIC), true)
-                        }
-                        ToolbarChip(
-                            label = "U",
-                            active = activeFormats.isUnderline,
-                            textDecoration = TextDecoration.Underline,
-                            testTag = "toolbar_underline"
-                        ) {
-                            applyEditorChange(editorState.toggleInlineStyle(InlineStyleKind.UNDERLINE), true)
-                        }
-                        ToolbarIconButton(
-                            active = activeFormats.isBullet,
-                            testTag = "toolbar_bullet",
-                            onClick = { applyEditorChange(editorState.toggleLineKind(EditorLineKind.BULLET), true) }
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.FormatListBulleted, contentDescription = "Bullet list", modifier = Modifier.size(20.dp))
-                        }
-                        ToolbarIconButton(
-                            active = activeFormats.isNumbered,
-                            testTag = "toolbar_numbered",
-                            onClick = { applyEditorChange(editorState.toggleLineKind(EditorLineKind.NUMBERED), true) }
-                        ) {
-                            Icon(Icons.Filled.FormatListNumbered, contentDescription = "Numbered list", modifier = Modifier.size(20.dp))
-                        }
-                        ToolbarIconButton(
-                            active = activeFormats.isChecklist,
-                            testTag = "toolbar_checklist",
-                            onClick = { applyEditorChange(editorState.toggleLineKind(EditorLineKind.CHECKBOX), true) }
-                        ) {
-                            Icon(Icons.Filled.CheckBox, contentDescription = "Checklist", modifier = Modifier.size(20.dp))
-                        }
-                        if (activeFormats.isChecklist) {
-                            ToolbarChip(
-                                label = if (activeFormats.isChecklistChecked) "☑ Done" else "☐ Done",
-                                active = activeFormats.isChecklistChecked,
-                                testTag = "toolbar_checklist_done"
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            TextButton(
+                                onClick = {
+                                    voiceRecorder.cancelRecording()
+                                    isRecordingAudio = false
+                                }
                             ) {
-                                applyEditorChange(editorState.toggleChecklistCheckedAtSelection(), true)
+                                Text(if (isBn) "বাতিল" else "Cancel")
                             }
-                        }
-                        ToolbarActionIcon(
-                            enabled = true,
-                            contentDescription = "Insert Table",
-                            testTag = "toolbar_table",
-                            onClick = { showTableDialog = true }
-                        ) {
-                            Icon(Icons.Filled.TableChart, contentDescription = "Insert Table", modifier = Modifier.size(20.dp))
-                        }
-                        ToolbarActionIcon(
-                            enabled = true,
-                            contentDescription = "Insert Link",
-                            testTag = "toolbar_link",
-                            onClick = { showLinkDialog = true }
-                        ) {
-                            Icon(Icons.Filled.Link, contentDescription = "Insert Link", modifier = Modifier.size(20.dp))
-                        }
-                        ToolbarActionIcon(
-                            enabled = true,
-                            contentDescription = "Insert Image",
-                            testTag = "toolbar_image",
-                            onClick = {
-                                imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            Button(
+                                onClick = stopAndSaveVoiceMemo,
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                modifier = Modifier.defaultMinSize(minHeight = 36.dp).testTag("audio_stop_save_btn")
+                            ) {
+                                Text(if (isBn) "সেভ" else "Stop & Save")
                             }
-                        ) {
-                            Icon(Icons.Filled.Image, contentDescription = "Insert Image", modifier = Modifier.size(20.dp))
                         }
                     }
                 }
+            }
+
+            if (ocrInProgress) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 6.dp)
+                )
             }
 
             // Scrollable Title Card + Clean White Body Canvas
@@ -428,8 +617,8 @@ fun NoteEditorScreen(
                     .weight(1f)
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
@@ -460,7 +649,18 @@ fun NoteEditorScreen(
                             }
                             BasicTextField(
                                 value = state.title,
-                                onValueChange = { viewModel.onTitleChanged(it) },
+                                onValueChange = { incoming ->
+                                    val delta = incoming.length - state.title.length
+                                    if (delta >= 2) {
+                                        val (converted, didConvert) = BijoyToUnicodeConverter.autoConvertIfBijoy(incoming)
+                                        viewModel.onTitleChanged(converted)
+                                        if (didConvert) {
+                                            scope.launch { snackbarHostState.showSnackbar(strings.bijoyConvertedToast) }
+                                        }
+                                    } else {
+                                        viewModel.onTitleChanged(incoming)
+                                    }
+                                },
                                 singleLine = true,
                                 textStyle = MaterialTheme.typography.titleMedium.copy(
                                     fontWeight = FontWeight.Bold,
@@ -494,7 +694,12 @@ fun NoteEditorScreen(
                             .padding(16.dp)
                     ) {
                         if (previewMode) {
-                            val doc = remember(state.bodyMarkup) { RichNoteParser.fromMarkup(state.bodyMarkup) }
+                            val doc = remember(state.bodyMarkup, state.fontFamily, state.fontSizeScale) {
+                                RichNoteParser.fromMarkup(state.bodyMarkup).copy(
+                                    fontFamily = state.fontFamily,
+                                    fontSizeScale = state.fontSizeScale
+                                )
+                            }
                             val encoded = remember(doc) { RichNoteParser.encode(doc) }
                             RichNoteInlineRenderer(
                                 bodyJson = encoded,
@@ -509,20 +714,32 @@ fun NoteEditorScreen(
                         } else {
                             if (bodyFieldValue.text.isEmpty()) {
                                 Text(
-                                    text = if (isBn) "এখানে আপনার নোট লিখুন..." else "Start writing your note...",
-                                    style = MaterialTheme.typography.bodyLarge,
+                                    text = if (isBn) "এখানে আপনার নোট লিখুন... (বিজয়/SutonnyMJ পেস্ট করলে স্বয়ংক্রিয়ভাবে ইউনিকোড হবে)" else "Start writing... (Pasted Bijoy/SutonnyMJ text auto-converts to Unicode)",
+                                    style = MaterialTheme.typography.bodyLarge.copy(
+                                        fontFamily = resolvedFontFamily,
+                                        fontSize = (16f * state.fontSizeScale).sp
+                                    ),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
                                 )
                             }
                             BasicTextField(
                                 value = bodyFieldValue,
                                 onValueChange = { newValue ->
-                                    val nextEditor = editorState.applyTextFieldChange(newValue)
+                                    val (nextEditor, didConvertBijoy) = editorState.detectAndConvertPastedBijoy(newValue)
                                     applyEditorChange(nextEditor, false)
+                                    if (didConvertBijoy) {
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar(strings.bijoyConvertedToast)
+                                        }
+                                    }
                                 },
                                 visualTransformation = listVisualTransformation,
                                 textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                    color = MaterialTheme.colorScheme.onSurface
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontFamily = resolvedFontFamily,
+                                    fontSize = (16f * state.fontSizeScale).sp,
+                                    lineHeight = (24f * state.fontSizeScale).sp,
+                                    textAlign = resolvedAlign
                                 ),
                                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                                 modifier = Modifier
@@ -536,9 +753,60 @@ fun NoteEditorScreen(
                     }
                 }
 
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(8.dp))
+            }
+
+            // Bottom Word / Character / Line Count Status Strip
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (isBn) {
+                            "$wordCount শব্দ  •  $charCount অক্ষর  •  $lineCount লাইন"
+                        } else {
+                            "$wordCount words  •  $charCount chars  •  $lineCount lines"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("note_stats_strip")
+                    )
+                    Text(
+                        text = "${state.fontFamily} • ${(state.fontSizeScale * 100).toInt()}%",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
+    }
+
+    if (showColorDialog) {
+        TextColorPickerDialog(
+            isBn = isBn,
+            currentHex = activeFormats.activeColorHex,
+            onSelectColor = { hex -> applyEditorChange(editorState.setTextColor(hex), true) },
+            onDismiss = { showColorDialog = false }
+        )
+    }
+
+    if (showFindReplaceDialog) {
+        FindAndReplaceDialog(
+            isBn = isBn,
+            onReplaceAll = { find, replace, ignoreCase ->
+                val (updated, count) = editorState.findAndReplaceAll(find, replace, ignoreCase)
+                if (count > 0) applyEditorChange(updated, true)
+                count
+            },
+            onDismiss = { showFindReplaceDialog = false }
+        )
     }
 
     if (showLinkDialog) {
@@ -546,10 +814,10 @@ fun NoteEditorScreen(
         var url by remember { mutableStateOf("https://") }
         AlertDialog(
             onDismissRequest = { showLinkDialog = false },
-            title = { Text("Insert Link") },
+            title = { Text(if (isBn) "লিংক যোগ করুন" else "Insert Link") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = label, onValueChange = { label = it }, label = { Text("Label") })
+                    OutlinedTextField(value = label, onValueChange = { label = it }, label = { Text(if (isBn) "শিরোনাম" else "Label") })
                     OutlinedTextField(value = url, onValueChange = { url = it }, label = { Text("URL") })
                 }
             },
@@ -572,7 +840,7 @@ fun NoteEditorScreen(
         var colsCount by remember { mutableIntStateOf(2) }
         AlertDialog(
             onDismissRequest = { showTableDialog = false },
-            title = { Text("Insert Table") },
+            title = { Text(if (isBn) "টেবিল যোগ করুন" else "Insert Table") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
@@ -580,7 +848,7 @@ fun NoteEditorScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Rows: $rowsCount")
+                        Text(if (isBn) "সারি: $rowsCount" else "Rows: $rowsCount")
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             FilledTonalButton(
                                 onClick = { if (rowsCount > 2) rowsCount-- },
@@ -597,7 +865,7 @@ fun NoteEditorScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Columns: $colsCount")
+                        Text(if (isBn) "কলাম: $colsCount" else "Columns: $colsCount")
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             FilledTonalButton(
                                 onClick = { if (colsCount > 2) colsCount-- },
@@ -648,95 +916,26 @@ fun NoteEditorScreen(
             }
         )
     }
-}
 
-private data class QuadStatus(
-    val bg: Color,
-    val fg: Color,
-    val icon: androidx.compose.ui.graphics.vector.ImageVector,
-    val label: String
-)
-
-@Composable
-private fun ToolbarChip(
-    label: String,
-    active: Boolean = false,
-    fontWeight: FontWeight = FontWeight.Bold,
-    fontStyle: FontStyle = FontStyle.Normal,
-    textDecoration: TextDecoration = TextDecoration.None,
-    testTag: String,
-    onClick: () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-        contentColor = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-        modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .defaultMinSize(minWidth = 40.dp, minHeight = 40.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .clickable { onClick() }
-            .testTag(testTag)
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-        ) {
-            Text(
-                text = label,
-                fontWeight = fontWeight,
-                fontStyle = fontStyle,
-                textDecoration = textDecoration
-            )
-        }
+    ocrExtractedText?.let { extracted ->
+        OcrResultDialog(
+            isBn = isBn,
+            initialText = extracted,
+            onInsert = { finalText ->
+                applyEditorChange(editorState.insertBlockText(finalText, ensureOwnLine = true), true)
+                ocrExtractedText = null
+            },
+            onDismiss = { ocrExtractedText = null }
+        )
     }
-}
 
-@Composable
-private fun ToolbarIconButton(
-    active: Boolean,
-    testTag: String,
-    onClick: () -> Unit,
-    icon: @Composable () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-        contentColor = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-        modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .defaultMinSize(minWidth = 40.dp, minHeight = 40.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .clickable { onClick() }
-            .testTag(testTag)
-    ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(8.dp)) {
-            icon()
-        }
-    }
-}
-
-@Composable
-private fun ToolbarActionIcon(
-    enabled: Boolean,
-    contentDescription: String,
-    testTag: String,
-    onClick: () -> Unit,
-    icon: @Composable () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = Color.Transparent,
-        contentColor = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
-        modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .defaultMinSize(minWidth = 40.dp, minHeight = 40.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(enabled = enabled) { onClick() }
-            .testTag(testTag)
-    ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(8.dp)) {
-            icon()
-        }
+    val activeMemoFile = lastRecordedMemo
+    if (showAudioPlayerDialog && activeMemoFile != null) {
+        AudioMemoPlayerDialog(
+            isBn = isBn,
+            title = activeMemoFile.name,
+            filePath = activeMemoFile.absolutePath,
+            onDismiss = { showAudioPlayerDialog = false }
+        )
     }
 }

@@ -1313,7 +1313,9 @@ fun TaskDetailsScreen(
     onMoveFile: ((VaultFileEntity) -> Unit)? = null,
     onInsertImageToNote: ((VaultFileEntity) -> Unit)? = null,
     onOpenNoteImage: ((String, String) -> Unit)? = null,
-    onOpenExternalFile: ((VaultFileEntity) -> Unit)? = null
+    onOpenExternalFile: ((VaultFileEntity) -> Unit)? = null,
+    headingOnlyMode: Boolean = false,
+    onToggleHeadingOnly: (Boolean) -> Unit = {}
 ) {
     if (task == null) {
         LaunchedEffect(Unit) { onBack() }
@@ -1653,10 +1655,12 @@ fun TaskDetailsScreen(
             ) {
                 // Notes FIRST
                 item {
-                    Text(
-                        text = strings.notesTab,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
+                    NoteDisplayModeToggleBar(
+                        strings = strings,
+                        noteCount = notes.size,
+                        headingOnlyMode = headingOnlyMode,
+                        onToggleHeadingOnly = onToggleHeadingOnly,
+                        testTagPrefix = "task_note_display"
                     )
                 }
                 if (notes.isEmpty()) {
@@ -1672,6 +1676,7 @@ fun TaskDetailsScreen(
                         InlineNoteCard(
                             strings = strings,
                             note = note,
+                            headingOnlyDefault = headingOnlyMode,
                             onEdit = { onEditNote(note) },
                             onDelete = { deleteNoteTarget = note },
                             onToggleCheckbox = { idx, checked -> onToggleCheckbox(note, idx, checked) },

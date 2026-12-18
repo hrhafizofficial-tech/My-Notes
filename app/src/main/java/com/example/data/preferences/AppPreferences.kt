@@ -44,6 +44,7 @@ data class UserPreferencesState(
     val language: AppLanguage = AppLanguage.BN,
     val taskViewMode: TaskViewMode = TaskViewMode.CARD,
     val categoryViewMode: CategoryViewMode = CategoryViewMode.GRID_3,
+    val headingOnlyContainers: Set<String> = emptySet(),
     val syncTextOnMobileData: Boolean = true,
     val uploadFilesOnMobileData: Boolean = false,
     val wifiPreferred: Boolean = true,
@@ -94,6 +95,7 @@ class AppPreferences(
         val LANGUAGE = stringPreferencesKey("language")
         val TASK_VIEW_MODE = stringPreferencesKey("task_view_mode")
         val CATEGORY_VIEW_MODE = stringPreferencesKey("category_view_mode")
+        val HEADING_ONLY_CONTAINERS = stringPreferencesKey("heading_only_containers")
         val SYNC_TEXT_MOBILE = booleanPreferencesKey("sync_text_mobile")
         val UPLOAD_FILES_MOBILE = booleanPreferencesKey("upload_files_mobile")
         val WIFI_PREFERRED = booleanPreferencesKey("wifi_preferred")
@@ -155,6 +157,9 @@ class AppPreferences(
                 .getOrDefault(TaskViewMode.CARD),
             categoryViewMode = runCatching { CategoryViewMode.valueOf(prefs[Keys.CATEGORY_VIEW_MODE] ?: "GRID_3") }
                 .getOrDefault(CategoryViewMode.GRID_3),
+            headingOnlyContainers = prefs[Keys.HEADING_ONLY_CONTAINERS]
+                ?.let { raw -> runCatching { json.decodeFromString<List<String>>(raw).toSet() }.getOrDefault(emptySet()) }
+                ?: emptySet(),
             syncTextOnMobileData = prefs[Keys.SYNC_TEXT_MOBILE] ?: true,
             uploadFilesOnMobileData = prefs[Keys.UPLOAD_FILES_MOBILE] ?: false,
             wifiPreferred = prefs[Keys.WIFI_PREFERRED] ?: true,
@@ -229,6 +234,16 @@ class AppPreferences(
 
     suspend fun updateCategoryViewMode(mode: CategoryViewMode) {
         context.dataStore.edit { it[Keys.CATEGORY_VIEW_MODE] = mode.name }
+    }
+
+    suspend fun setContainerHeadingOnly(containerKey: String, headingOnly: Boolean) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.HEADING_ONLY_CONTAINERS]
+                ?.let { raw -> runCatching { json.decodeFromString<List<String>>(raw).toMutableSet() }.getOrDefault(mutableSetOf()) }
+                ?: mutableSetOf()
+            if (headingOnly) current.add(containerKey) else current.remove(containerKey)
+            prefs[Keys.HEADING_ONLY_CONTAINERS] = json.encodeToString(current.toList())
+        }
     }
 
     suspend fun updateSyncPreferences(

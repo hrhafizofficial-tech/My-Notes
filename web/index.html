@@ -4,13 +4,15 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>My Notes</title>
+  <link rel="icon" type="image/png" href="favicon.png" />
+  <link rel="apple-touch-icon" href="app-icon.png" />
   <link rel="stylesheet" href="styles.css" />
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
   <div id="loading-screen" class="loading-screen hidden">
     <div class="loading-box">
-      <div class="app-badge">MN</div>
+      <img src="app-icon.png" alt="My Notes" style="width:64px;height:64px;border-radius:16px;object-fit:contain;" />
       <div class="loading-title">My Notes</div>
       <div class="spinner"></div>
     </div>
@@ -24,7 +26,7 @@
   <div id="auth-gate" class="auth-gate">
     <div class="auth-card">
       <div class="auth-logo-row">
-        <span class="app-badge">📂</span>
+        <img src="app-icon.png" alt="My Notes" style="width:52px;height:52px;border-radius:14px;object-fit:contain;" />
         <div>
           <h1 style="margin:0">My Notes</h1>
           <div class="muted-text" style="font-size:13px">Web Companion • Google Drive Sync</div>
@@ -41,7 +43,7 @@
 
   <div id="app-shell" class="app-shell hidden">
     <aside class="sidebar">
-      <div class="sidebar-brand">📂 My Notes</div>
+      <div class="sidebar-brand" style="display:flex;align-items:center;gap:10px;"><img src="app-icon.png" alt="My Notes" style="width:28px;height:28px;border-radius:7px;object-fit:contain;" /> My Notes</div>
       <nav class="sidebar-nav">
         <button class="nav-btn active" data-route="home">🏠 <span data-i18n="home">হোম</span></button>
         <button class="nav-btn" data-route="knowledge">📚 <span data-i18n="knowledge">নলেজ</span></button>

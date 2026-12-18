@@ -6,10 +6,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.AppContainer
 import com.example.data.local.entity.NoteEntity
+import com.example.data.local.entity.ParentType
 import com.example.data.local.entity.SyncQueueEntity
 import com.example.data.local.entity.SyncState
 import com.example.data.local.entity.VersionHistoryEntity
 import com.example.ui.components.RichNoteParser
+import com.example.ui.components.formatDurationSeconds
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,6 +36,8 @@ data class NoteEditorUiState(
     val noteId: String = "",
     val title: String = "",
     val bodyMarkup: String = "",
+    val fontFamily: String = "SANS",
+    val fontSizeScale: Float = 1.0f,
     val localSaveStatus: LocalSaveStatus = LocalSaveStatus.IDLE,
     val cloudSyncState: SyncState = SyncState.PENDING,
     val canUndo: Boolean = false,
@@ -57,8 +61,12 @@ class NoteEditorViewModel(private val container: AppContainer) : ViewModel() {
     private var existingNote: NoteEntity? = null
     private var lastSavedTitle = ""
     private var lastSavedMarkup = ""
+    private var lastSavedFontFamily = "SANS"
+    private var lastSavedFontSizeScale = 1.0f
     private var initialCommittedTitle = ""
     private var initialCommittedMarkup = ""
+    private var initialCommittedFontFamily = "SANS"
+    private var initialCommittedFontSizeScale = 1.0f
     private var hasPendingCloudChanges = false
 
     fun loadNote(noteId: String?, parentType: String, parentId: String) {
@@ -70,16 +78,25 @@ class NoteEditorViewModel(private val container: AppContainer) : ViewModel() {
                 val loaded = db.noteDao().getById(noteId)
                 if (loaded != null) {
                     existingNote = loaded
-                    val markup = RichNoteParser.toMarkup(RichNoteParser.decode(loaded.bodyJson))
+                    val decoded = RichNoteParser.decode(loaded.bodyJson)
+                    val markup = RichNoteParser.toMarkup(decoded)
+                    val loadedFont = decoded.fontFamily.ifBlank { "SANS" }
+                    val loadedScale = decoded.fontSizeScale.coerceIn(0.8f, 1.5f)
                     lastSavedTitle = loaded.title
                     lastSavedMarkup = markup
+                    lastSavedFontFamily = loadedFont
+                    lastSavedFontSizeScale = loadedScale
                     initialCommittedTitle = loaded.title
                     initialCommittedMarkup = markup
+                    initialCommittedFontFamily = loadedFont
+                    initialCommittedFontSizeScale = loadedScale
                     hasPendingCloudChanges = false
                     _state.value = NoteEditorUiState(
                         noteId = loaded.id,
                         title = loaded.title,
                         bodyMarkup = markup,
+                        fontFamily = loadedFont,
+                        fontSizeScale = loadedScale,
                         localSaveStatus = LocalSaveStatus.SAVED,
                         cloudSyncState = runCatching { SyncState.valueOf(loaded.syncState) }.getOrDefault(SyncState.PENDING),
                         isLoaded = true
@@ -119,6 +136,20 @@ class NoteEditorViewModel(private val container: AppContainer) : ViewModel() {
         scheduleAutoSave()
     }
 
+    fun updateFontFamily(family: String) {
+        val normalized = family.uppercase().takeIf { it in setOf("SANS", "SERIF", "MONO") } ?: "SANS"
+        if (_state.value.fontFamily == normalized) return
+        _state.value = _state.value.copy(fontFamily = normalized)
+        scheduleAutoSave()
+    }
+
+    fun updateFontSizeScale(scale: Float) {
+        val clamped = scale.coerceIn(0.8f, 1.5f)
+        if (_state.value.fontSizeScale == clamped) return
+        _state.value = _state.value.copy(fontSizeScale = clamped)
+        scheduleAutoSave()
+    }
+
     fun insertSnippet(snippet: String) {
         val current = _state.value.bodyMarkup
         val updated = if (current.isBlank()) snippet else "$current\n$snippet"
@@ -144,6 +175,44 @@ class NoteEditorViewModel(private val container: AppContainer) : ViewModel() {
                     insertSnippet(markdown)
                 }
             }
+        }
+    }
+
+    fun saveAudioMemoToVault(
+        audioFile: File,
+        durationSeconds: Int,
+        isBn: Boolean,
+        onDone: (snippet: String, savedFile: File) -> Unit
+    ) {
+        viewModelScope.launch {
+            val durLabel = formatDurationSeconds(durationSeconds)
+            val labelPrefix = if (isBn) "🎙️ ভয়েস মেমো ($durLabel)" else "🎙️ Voice Memo ($durLabel)"
+            runCatching {
+                val pType = if (parentType.equals("TASK", ignoreCase = true)) ParentType.TASK else ParentType.CATEGORY
+                val pNum: Int
+                val pName: String
+                if (pType == ParentType.TASK) {
+                    val t = db.taskDao().getById(parentId)
+                    pNum = 0
+                    pName = t?.title ?: "Task"
+                } else {
+                    val c = db.categoryDao().getById(parentId)
+                    pNum = c?.number ?: 0
+                    pName = c?.name ?: "Category"
+                }
+                if (parentId.isNotBlank()) {
+                    val res = container.fileVaultManager.importFileFromUri(
+                        uri = Uri.fromFile(audioFile),
+                        parentType = pType,
+                        parentId = parentId,
+                        parentNumber = pNum,
+                        parentName = pName,
+                        customUserBaseName = audioFile.nameWithoutExtension
+                    )
+                    res.onSuccess { container.triggerBackgroundSyncIfConnected() }
+                }
+            }
+            onDone("$labelPrefix — ${audioFile.name}", audioFile)
         }
     }
 
@@ -206,8 +275,14 @@ class NoteEditorViewModel(private val container: AppContainer) : ViewModel() {
         if (cur.title.isBlank() && cur.bodyMarkup.isBlank() && existingNote == null) {
             return true
         }
-        val changedSinceLastLocal = cur.title != lastSavedTitle || cur.bodyMarkup != lastSavedMarkup
-        val changedSinceOpen = cur.title != initialCommittedTitle || cur.bodyMarkup != initialCommittedMarkup
+        val changedSinceLastLocal = cur.title != lastSavedTitle ||
+            cur.bodyMarkup != lastSavedMarkup ||
+            cur.fontFamily != lastSavedFontFamily ||
+            cur.fontSizeScale != lastSavedFontSizeScale
+        val changedSinceOpen = cur.title != initialCommittedTitle ||
+            cur.bodyMarkup != initialCommittedMarkup ||
+            cur.fontFamily != initialCommittedFontFamily ||
+            cur.fontSizeScale != initialCommittedFontSizeScale
         if (!changedSinceLastLocal && !(enqueueCloud && hasPendingCloudChanges)) {
             if (enqueueCloud) {
                 _state.value = cur.copy(localSaveStatus = LocalSaveStatus.SAVED)
@@ -218,7 +293,10 @@ class NoteEditorViewModel(private val container: AppContainer) : ViewModel() {
         _state.value = cur.copy(localSaveStatus = LocalSaveStatus.SAVING)
         return try {
             val now = System.currentTimeMillis()
-            val doc = RichNoteParser.fromMarkup(cur.bodyMarkup)
+            val doc = RichNoteParser.fromMarkup(cur.bodyMarkup).copy(
+                fontFamily = cur.fontFamily,
+                fontSizeScale = cur.fontSizeScale
+            )
             val bodyJson = RichNoteParser.encode(doc)
             val preview = RichNoteParser.toPlainPreview(doc)
             val checksum = container.cryptoManager.sha256Hex("${cur.title}|$bodyJson".toByteArray())
@@ -271,6 +349,8 @@ class NoteEditorViewModel(private val container: AppContainer) : ViewModel() {
             existingNote = entity
             lastSavedTitle = cur.title
             lastSavedMarkup = cur.bodyMarkup
+            lastSavedFontFamily = cur.fontFamily
+            lastSavedFontSizeScale = cur.fontSizeScale
             if (changedSinceOpen) {
                 hasPendingCloudChanges = true
             }
@@ -278,6 +358,8 @@ class NoteEditorViewModel(private val container: AppContainer) : ViewModel() {
             if (enqueueCloud && hasPendingCloudChanges) {
                 initialCommittedTitle = cur.title
                 initialCommittedMarkup = cur.bodyMarkup
+                initialCommittedFontFamily = cur.fontFamily
+                initialCommittedFontSizeScale = cur.fontSizeScale
                 db.syncQueueDao().enqueue(
                     SyncQueueEntity(
                         id = UUID.randomUUID().toString(),
@@ -304,6 +386,9 @@ class NoteEditorViewModel(private val container: AppContainer) : ViewModel() {
 
     fun hasUnsavedEdits(): Boolean {
         val cur = _state.value
-        return cur.title != lastSavedTitle || cur.bodyMarkup != lastSavedMarkup
+        return cur.title != lastSavedTitle ||
+            cur.bodyMarkup != lastSavedMarkup ||
+            cur.fontFamily != lastSavedFontFamily ||
+            cur.fontSizeScale != lastSavedFontSizeScale
     }
 }

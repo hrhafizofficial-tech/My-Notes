@@ -140,7 +140,11 @@ data class AppStrings(
     val viewCompact: String,
     val viewBoard: String,
     val customIconFromGallery: String,
-    val openExternalApp: String
+    val openExternalApp: String,
+    val noteDisplayFull: String,
+    val noteDisplayHeadingOnly: String,
+    val bijoyConvertedToast: String,
+    val convertBijoyToUnicode: String
 ) {
     fun taskStatusLabel(status: String): String = when (status) {
         TaskStatus.NOT_STARTED.name -> notStarted
@@ -230,7 +234,11 @@ data class AppStrings(
                 viewCompact = "কম্প্যাক্ট লিস্ট",
                 viewBoard = "স্ট্যাটাস বোর্ড",
                 customIconFromGallery = "গ্যালারি থেকে নিজের আইকন/ছবি নিন",
-                openExternalApp = "বাইরের অ্যাপে খুলুন"
+                openExternalApp = "বাইরের অ্যাপে খুলুন",
+                noteDisplayFull = "সম্পূর্ণ নোট",
+                noteDisplayHeadingOnly = "শুধু শিরোনাম",
+                bijoyConvertedToast = "বিজয় (SutonnyMJ) লেখা স্বয়ংক্রিয়ভাবে ইউনিকোডে রূপান্তর করা হয়েছে",
+                convertBijoyToUnicode = "বিজয় → ইউনিকোড"
             )
 
             AppLanguage.EN -> AppStrings(
@@ -311,7 +319,11 @@ data class AppStrings(
                 viewCompact = "Compact List",
                 viewBoard = "Status Board",
                 customIconFromGallery = "Pick Custom Image from Gallery",
-                openExternalApp = "Open in External App"
+                openExternalApp = "Open in External App",
+                noteDisplayFull = "Full Note",
+                noteDisplayHeadingOnly = "Heading Only",
+                bijoyConvertedToast = "Bijoy (SutonnyMJ) text automatically converted to Unicode",
+                convertBijoyToUnicode = "Bijoy → Unicode"
             )
         }
     }

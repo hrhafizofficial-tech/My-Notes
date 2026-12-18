@@ -120,6 +120,9 @@ interface VaultFileDao {
     @Query("SELECT * FROM vault_files WHERE deletedAt IS NULL AND parentType = :parentType AND parentId = :parentId ORDER BY createdAt DESC")
     fun observeForParent(parentType: String, parentId: String): Flow<List<VaultFileEntity>>
 
+    @Query("SELECT * FROM vault_files WHERE deletedAt IS NULL AND parentType = :parentType AND parentId = :parentId ORDER BY createdAt DESC")
+    suspend fun getForParentSync(parentType: String, parentId: String): List<VaultFileEntity>
+
     @Query("SELECT * FROM vault_files WHERE deletedAt IS NULL ORDER BY updatedAt DESC")
     fun observeAllActive(): Flow<List<VaultFileEntity>>
 

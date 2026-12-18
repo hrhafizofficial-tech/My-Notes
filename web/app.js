@@ -6,12 +6,15 @@ import {
   STRINGS,
   colorLongToCss,
   esc,
+  resolveCategoryIconHtml,
+  fontCssFromFamily,
   decodeBodyJson,
   toPlainPreview,
   renderRichBlocksHtml,
   richDocToEditorHtml,
   editorElementToRichDoc
 } from "./richNote.js";
+import { autoConvertIfBijoy, convertBijoyToUnicode } from "./bijoy.js";
 
 const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file openid email profile";
 const LARGE_FILE_BYTES = 1024 * 1024 * 1024;
@@ -25,8 +28,22 @@ const state = {
   categoryTab: "notes", // notes | files
   selectedTaskId: null,
   taskFilter: "ALL", // ALL | NOT_STARTED | IN_PROGRESS | PENDING | COMPLETED
-  taskView: localStorage.getItem("ip_task_view") || "cards", // cards | table
+  taskView: localStorage.getItem("ip_task_view") || "cards", // cards | grid | table
+  categoryView: localStorage.getItem("ip_cat_view") || "grid", // grid | tiles | list
+  headingOnlyContainers: new Set(
+    (() => {
+      try {
+        const raw = JSON.parse(localStorage.getItem("ip_heading_only_containers") || "[]");
+        return Array.isArray(raw) ? raw : [];
+      } catch (_) {
+        return [];
+      }
+    })()
+  ),
+  expandedNoteIds: new Set(),
   editorContext: null, // { parentType, parentId, noteId }
+  editorFontFamily: "SANS",
+  editorFontSizeScale: 1.0,
   editorUndo: [],
   editorRedo: [],
   snapshot: {
@@ -70,6 +87,38 @@ function t(key) {
 function setSyncPill(text) {
   const pill = $("sync-indicator");
   if (pill) pill.textContent = text;
+}
+
+let toastTimer = null;
+function showToast(msg) {
+  let el = document.querySelector(".toast-banner");
+  if (!el) {
+    el = document.createElement("div");
+    el.className = "toast-banner";
+    document.body.appendChild(el);
+  }
+  el.textContent = msg;
+  el.classList.add("show");
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 3000);
+}
+
+function isHeadingOnly(containerKey) {
+  return state.headingOnlyContainers.has(containerKey);
+}
+
+function setHeadingOnly(containerKey, headingOnly) {
+  if (headingOnly) state.headingOnlyContainers.add(containerKey);
+  else state.headingOnlyContainers.delete(containerKey);
+  state.expandedNoteIds.clear();
+  try {
+    localStorage.setItem("ip_heading_only_containers", JSON.stringify(Array.from(state.headingOnlyContainers)));
+  } catch (_) {}
+}
+
+function toggleNoteExpanded(noteId) {
+  if (state.expandedNoteIds.has(noteId)) state.expandedNoteIds.delete(noteId);
+  else state.expandedNoteIds.add(noteId);
 }
 
 function updateOnlineBanner() {
@@ -210,6 +259,20 @@ function setRoute(route, opts = {}) {
   state.selectedCategoryId = opts.categoryId ?? null;
   state.selectedTaskId = opts.taskId ?? null;
   state.editorContext = opts.editorContext ?? null;
+  if (route === "knowledge" && state.selectedCategoryId) {
+    if (opts.categoryTab) {
+      state.categoryTab = opts.categoryTab;
+    } else {
+      const catId = state.selectedCategoryId;
+      const hasNotes = (state.snapshot.notes || []).some(
+        (n) => !n.deletedAt && n.parentType === "CATEGORY" && n.parentId === catId
+      );
+      const hasFiles = (state.snapshot.files || []).some(
+        (f) => !f.deletedAt && f.parentType === "CATEGORY" && f.parentId === catId
+      );
+      state.categoryTab = !hasNotes && hasFiles ? "files" : "notes";
+    }
+  }
   if (opts.taskFilter) state.taskFilter = opts.taskFilter;
   document.querySelectorAll(".nav-btn").forEach((b) => {
     b.classList.toggle("active", b.dataset.route === route);
@@ -760,51 +823,126 @@ function renderNoteEditorScreen() {
   const ctx = state.editorContext;
   const { notes } = getActiveData();
   const existing = ctx.noteId ? notes.find((n) => n.id === ctx.noteId) : null;
-  const initialHtml = existing ? richDocToEditorHtml(decodeBodyJson(existing.bodyJson)) : "<p><br></p>";
-  $("page-title").textContent = existing ? "নোট এডিট" : "নতুন নোট";
+  const decoded = existing ? decodeBodyJson(existing.bodyJson) : { blocks: [], fontFamily: "SANS", fontSizeScale: 1.0 };
+  state.editorFontFamily = decoded.fontFamily || "SANS";
+  state.editorFontSizeScale = Number(decoded.fontSizeScale || 1.0);
+  const initialHtml = existing ? richDocToEditorHtml(decoded) : "<p><br></p>";
+  const isBn = lang() === "BN";
+  $("page-title").textContent = existing ? (isBn ? "নোট এডিট" : "Edit Note") : (isBn ? "নতুন নোট" : "New Note");
 
   const container = $("view-container");
   container.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap">
       <button id="ed-back" class="btn-secondary">${t("back")}</button>
       <div style="display:flex;gap:8px;align-items:center">
-        <span id="ed-status" class="muted-text" style="font-size:12px">প্রস্তুত</span>
+        <span id="ed-status" class="muted-text" style="font-size:12px">${isBn ? "প্রস্তুত" : "Ready"}</span>
         <button id="ed-save" class="btn-primary">${t("saveNow")}</button>
       </div>
     </div>
 
     <div class="editor-card">
-      <label class="field-label">নোটের শিরোনাম</label>
-      <input id="ed-title" type="text" value="${esc(existing?.title || "")}" placeholder="শিরোনাম লিখুন..." style="font-size:16px;font-weight:700" />
+      <label class="field-label">${isBn ? "নোটের শিরোনাম" : "Note Title"}</label>
+      <input id="ed-title" type="text" value="${esc(existing?.title || "")}" placeholder="${isBn ? "শিরোনাম লিখুন..." : "Enter title..."}" style="font-size:16px;font-weight:700" />
 
-      <div class="editor-toolbar" role="toolbar" aria-label="Note Formatting Tools">
-        <button type="button" class="tool-btn" data-act="undo" title="Undo">↩️</button>
-        <button type="button" class="tool-btn" data-act="redo" title="Redo">↪️</button>
-        <button type="button" class="tool-btn" data-act="h1">H1</button>
-        <button type="button" class="tool-btn" data-act="h2">H2</button>
-        <button type="button" class="tool-btn" data-act="h3">H3</button>
-        <button type="button" class="tool-btn" data-act="bold"><b>B</b></button>
-        <button type="button" class="tool-btn" data-act="italic"><i>I</i></button>
-        <button type="button" class="tool-btn" data-act="underline"><u>U</u></button>
-        <button type="button" class="tool-btn" data-act="bullet">• তালিকা</button>
-        <button type="button" class="tool-btn" data-act="numbered">1. তালিকা</button>
-        <button type="button" class="tool-btn" data-act="checkbox">☑️ চেকলিস্ট</button>
-        <button type="button" class="tool-btn" data-act="table">📊 টেবিল</button>
-        <button type="button" class="tool-btn" data-act="link">🔗 লিংক</button>
+      <div class="editor-toolbar-col" role="toolbar" aria-label="Note Formatting Tools">
+        <div class="editor-toolbar-row">
+          <button type="button" class="tool-btn" data-act="undo" title="Undo">↩️</button>
+          <button type="button" class="tool-btn" data-act="redo" title="Redo">↪️</button>
+          <span class="tool-sep"></span>
+          <button type="button" class="tool-btn" data-act="normal" title="Normal">${isBn ? "সাধারণ" : "Normal"}</button>
+          <button type="button" class="tool-btn" data-act="h1" title="Heading 1">H1</button>
+          <button type="button" class="tool-btn" data-act="h2" title="Heading 2">H2</button>
+          <button type="button" class="tool-btn" data-act="h3" title="Heading 3">H3</button>
+          <button type="button" class="tool-btn" data-act="quote" title="Quote">❝</button>
+          <span class="tool-sep"></span>
+          <button type="button" class="tool-btn" data-act="bold" title="Bold"><b>B</b></button>
+          <button type="button" class="tool-btn" data-act="italic" title="Italic"><i>I</i></button>
+          <button type="button" class="tool-btn" data-act="underline" title="Underline"><u>U</u></button>
+          <button type="button" class="tool-btn" data-act="strike" title="Strikethrough"><s>S</s></button>
+          <button type="button" class="tool-btn" data-act="highlight" title="Highlight">🖍️</button>
+          <button type="button" class="tool-btn" data-act="color" title="Text Color"><span style="font-weight:800;border-bottom:3px solid var(--primary)">A</span></button>
+          <button type="button" class="tool-btn" data-act="sup" title="Superscript">x²</button>
+          <button type="button" class="tool-btn" data-act="sub" title="Subscript">x₂</button>
+          <button type="button" class="tool-btn" data-act="code" title="Inline Code">&lt;/&gt;</button>
+          <button type="button" class="tool-btn" data-act="clear" title="Clear Formatting">Tx</button>
+        </div>
+        <div class="editor-toolbar-row">
+          <button type="button" class="tool-btn" data-act="align-left" title="Align Left">⬅</button>
+          <button type="button" class="tool-btn" data-act="align-center" title="Align Center">⬌</button>
+          <button type="button" class="tool-btn" data-act="align-right" title="Align Right">➡</button>
+          <button type="button" class="tool-btn" data-act="align-justify" title="Justify">☰</button>
+          <span class="tool-sep"></span>
+          <button type="button" class="tool-btn" data-act="bullet" title="Bullet List">•</button>
+          <button type="button" class="tool-btn" data-act="numbered" title="Numbered List">1.</button>
+          <button type="button" class="tool-btn" data-act="checkbox" title="Checklist">☑️</button>
+          <button type="button" class="tool-btn" data-act="outdent" title="Outdent">⇤</button>
+          <button type="button" class="tool-btn" data-act="indent" title="Indent">⇥</button>
+          <span class="tool-sep"></span>
+          <button type="button" class="tool-btn" data-act="font" id="ed-font-btn" title="Font Family">${state.editorFontFamily === "SERIF" ? "Serif" : state.editorFontFamily === "MONO" ? "Mono" : "Sans"}</button>
+          <button type="button" class="tool-btn" data-act="size-dec" title="Decrease Font Size">A−</button>
+          <span id="ed-size-label" class="muted-text" style="font-size:11px;min-width:34px;text-align:center">${Math.round(state.editorFontSizeScale * 100)}%</span>
+          <button type="button" class="tool-btn" data-act="size-inc" title="Increase Font Size">A+</button>
+          <span class="tool-sep"></span>
+          <button type="button" class="tool-btn" data-act="table" title="Insert Table">📊</button>
+          <button type="button" class="tool-btn" data-act="divider" title="Insert Divider">─</button>
+          <button type="button" class="tool-btn" data-act="link" title="Insert Link">🔗</button>
+          <button type="button" class="tool-btn" data-act="timestamp" title="Insert Date & Time">🕒</button>
+          <button type="button" class="tool-btn" data-act="find" title="Find & Replace">🔎</button>
+          <span class="tool-sep"></span>
+          <button type="button" class="tool-btn" data-act="bijoy" style="background:var(--surface-tint);color:var(--primary);font-weight:700" title="Convert Bijoy (SutonnyMJ) to Unicode">${t("convertBijoy")}</button>
+        </div>
       </div>
 
-      <div id="ed-body" class="wysiwyg-editor" contenteditable="true" data-placeholder="এখানে নোট লিখুন...">${initialHtml}</div>
+      <div id="ed-find-bar" class="find-replace-bar hidden">
+        <input id="ed-find-input" type="text" placeholder="${isBn ? "খুঁজুন..." : "Find..."}" style="max-width:180px" />
+        <input id="ed-replace-input" type="text" placeholder="${isBn ? "প্রতিস্থাপন..." : "Replace..."}" style="max-width:180px" />
+        <label style="font-size:12px;display:flex;align-items:center;gap:4px"><input id="ed-find-icase" type="checkbox" checked /> ${isBn ? "ছোট/বড় উপেক্ষা" : "Ignore case"}</label>
+        <button type="button" id="ed-replace-all-btn" class="btn-primary btn-sm">${isBn ? "সব পরিবর্তন" : "Replace All"}</button>
+        <button type="button" id="ed-find-close-btn" class="btn-secondary btn-sm">✕</button>
+      </div>
+
+      <div id="ed-body" class="wysiwyg-editor" contenteditable="true" data-placeholder="${isBn ? "এখানে নোট লিখুন... (বিজয়/SutonnyMJ পেস্ট করলে স্বয়ংক্রিয়ভাবে ইউনিকোড হবে)" : "Start writing... (Pasted Bijoy/SutonnyMJ auto-converts to Unicode)"}" style="font-family:${fontCssFromFamily(state.editorFontFamily)};font-size:${(15 * state.editorFontSizeScale).toFixed(1)}px">${initialHtml}</div>
+
+      <div class="editor-stats-strip">
+        <span id="ed-stats-text">0 ${isBn ? "শব্দ" : "words"} • 0 ${isBn ? "অক্ষর" : "chars"} • 0 ${isBn ? "লাইন" : "lines"}</span>
+        <span id="ed-font-badge">${state.editorFontFamily} • ${Math.round(state.editorFontSizeScale * 100)}%</span>
+      </div>
     </div>
   `;
 
   const bodyEl = $("ed-body");
+  const titleEl = $("ed-title");
   try {
     document.execCommand("defaultParagraphSeparator", false, "p");
   } catch (_) {}
 
+  function applyEditorFont() {
+    bodyEl.style.fontFamily = fontCssFromFamily(state.editorFontFamily);
+    bodyEl.style.fontSize = `${(15 * state.editorFontSizeScale).toFixed(1)}px`;
+    const fontBtn = $("ed-font-btn");
+    if (fontBtn) fontBtn.textContent = state.editorFontFamily === "SERIF" ? "Serif" : state.editorFontFamily === "MONO" ? "Mono" : "Sans";
+    if ($("ed-size-label")) $("ed-size-label").textContent = `${Math.round(state.editorFontSizeScale * 100)}%`;
+    if ($("ed-font-badge")) $("ed-font-badge").textContent = `${state.editorFontFamily} • ${Math.round(state.editorFontSizeScale * 100)}%`;
+  }
+
+  function updateStats() {
+    const raw = (bodyEl.innerText || "").replace(/\u00a0/g, " ");
+    const trimmed = raw.trim();
+    const words = trimmed ? trimmed.split(/\s+/).length : 0;
+    const chars = raw.replace(/\n$/, "").length;
+    const lines = trimmed ? raw.split(/\n/).length : 0;
+    if ($("ed-stats-text")) {
+      $("ed-stats-text").textContent = isBn
+        ? `${words} শব্দ • ${chars} অক্ষর • ${lines} লাইন`
+        : `${words} words • ${chars} chars • ${lines} lines`;
+    }
+  }
+  updateStats();
+
   function markDirty() {
     state.unsavedWork = true;
-    if ($("ed-status")) $("ed-status").textContent = "অসংরক্ষিত পরিবর্তন...";
+    if ($("ed-status")) $("ed-status").textContent = isBn ? "অসংরক্ষিত পরিবর্তন..." : "Unsaved changes...";
+    updateStats();
   }
 
   function updateToolbarActiveStates() {
@@ -819,16 +957,25 @@ function renderNoteEditorScreen() {
       setBtn("bold", document.queryCommandState("bold"));
       setBtn("italic", document.queryCommandState("italic"));
       setBtn("underline", document.queryCommandState("underline"));
+      setBtn("strike", document.queryCommandState("strikeThrough"));
+      setBtn("sup", document.queryCommandState("superscript"));
+      setBtn("sub", document.queryCommandState("subscript"));
       setBtn("bullet", document.queryCommandState("insertUnorderedList"));
       setBtn("numbered", document.queryCommandState("insertOrderedList"));
+      setBtn("align-left", document.queryCommandState("justifyLeft"));
+      setBtn("align-center", document.queryCommandState("justifyCenter"));
+      setBtn("align-right", document.queryCommandState("justifyRight"));
+      setBtn("align-justify", document.queryCommandState("justifyFull"));
       const blk = (document.queryCommandValue("formatBlock") || "").toLowerCase();
       setBtn("h1", blk === "h1");
       setBtn("h2", blk === "h2");
       setBtn("h3", blk === "h3");
+      setBtn("quote", blk === "blockquote");
+      setBtn("normal", !["h1", "h2", "h3", "blockquote"].includes(blk));
     } catch (_) {}
   }
 
-  function toggleHeading(tag) {
+  function toggleBlockTag(tag) {
     bodyEl.focus();
     const cur = (document.queryCommandValue("formatBlock") || "").toLowerCase();
     document.execCommand("formatBlock", false, cur === tag ? "p" : tag);
@@ -866,6 +1013,109 @@ function renderNoteEditorScreen() {
     sel.addRange(range);
     markDirty();
   }
+
+  function openColorSwatchModal() {
+    const sel = window.getSelection();
+    const savedRange = sel && sel.rangeCount ? sel.getRangeAt(0).cloneRange() : null;
+    const swatches = [
+      "#111827", "#4F46E5", "#2563EB", "#0891B2", "#059669",
+      "#65A30D", "#D97706", "#EA580C", "#DC2626", "#DB2777",
+      "#7C3AED", "#6B7280"
+    ];
+    openModal(`
+      <h3 style="margin:0">${isBn ? "লেখার রঙ নির্বাচন করুন" : "Text Color"}</h3>
+      <div class="color-swatch-row">
+        ${swatches.map((hex) => `<button type="button" class="color-swatch-btn" data-hex="${hex}" style="background:${hex}" aria-label="${hex}"></button>`).join("")}
+      </div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px">
+        <button id="m-col-reset" class="btn-secondary">${isBn ? "ডিফল্ট" : "Default"}</button>
+        <button id="m-col-cancel" class="btn-secondary">${t("cancel")}</button>
+      </div>
+    `);
+    const applyHex = (hex) => {
+      closeModal();
+      bodyEl.focus();
+      if (savedRange) {
+        const s = window.getSelection();
+        s.removeAllRanges();
+        s.addRange(savedRange);
+      }
+      if (hex) document.execCommand("foreColor", false, hex);
+      else document.execCommand("removeFormat", false, null);
+      markDirty();
+    };
+    document.querySelectorAll(".color-swatch-btn").forEach((b) => (b.onclick = () => applyHex(b.dataset.hex)));
+    $("m-col-reset").onclick = () => applyHex(null);
+    $("m-col-cancel").onclick = closeModal;
+  }
+
+  function convertBijoyTextInEditor() {
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount && !sel.isCollapsed && bodyEl.contains(sel.anchorNode)) {
+      const text = sel.toString();
+      const { text: converted, converted: changed } = autoConvertIfBijoy(text);
+      if (changed) {
+        document.execCommand("insertText", false, converted);
+        markDirty();
+        showToast(t("bijoyConverted"));
+      } else {
+        const forced = convertBijoyToUnicode(text);
+        if (forced !== text) {
+          document.execCommand("insertText", false, forced);
+          markDirty();
+          showToast(t("bijoyConverted"));
+        } else {
+          showToast(isBn ? "বিজয় (SutonnyMJ) লেখা পাওয়া যায়নি।" : "No Bijoy text detected.");
+        }
+      }
+      return;
+    }
+    const walker = document.createTreeWalker(bodyEl, NodeFilter.SHOW_TEXT, null);
+    let node;
+    let anyChanged = false;
+    while ((node = walker.nextNode())) {
+      const orig = node.nodeValue || "";
+      const { text: conv, converted: changed } = autoConvertIfBijoy(orig);
+      if (changed) {
+        node.nodeValue = conv;
+        anyChanged = true;
+      }
+    }
+    if (anyChanged) {
+      markDirty();
+      showToast(t("bijoyConverted"));
+    } else {
+      showToast(isBn ? "রূপান্তরের জন্য বিজয় (SutonnyMJ) লেখা পাওয়া যায়নি।" : "No Bijoy (SutonnyMJ) text detected.");
+    }
+  }
+
+  // Automatic Bijoy -> Unicode conversion on paste for both Title and Body
+  titleEl.addEventListener("paste", (e) => {
+    const text = e.clipboardData?.getData("text/plain") || "";
+    const { text: converted, converted: changed } = autoConvertIfBijoy(text);
+    if (changed) {
+      e.preventDefault();
+      const start = titleEl.selectionStart || 0;
+      const end = titleEl.selectionEnd || 0;
+      const val = titleEl.value;
+      titleEl.value = val.slice(0, start) + converted + val.slice(end);
+      titleEl.selectionStart = titleEl.selectionEnd = start + converted.length;
+      markDirty();
+      showToast(t("bijoyConverted"));
+    }
+  });
+  titleEl.addEventListener("input", markDirty);
+
+  bodyEl.addEventListener("paste", (e) => {
+    const text = e.clipboardData?.getData("text/plain") || "";
+    const { text: converted, converted: changed } = autoConvertIfBijoy(text);
+    if (changed) {
+      e.preventDefault();
+      document.execCommand("insertText", false, converted);
+      markDirty();
+      showToast(t("bijoyConverted"));
+    }
+  });
 
   // Live checklist Enter continuation & checkbox toggle
   bodyEl.addEventListener("change", (e) => {
@@ -907,55 +1157,125 @@ function renderNoteEditorScreen() {
   bodyEl.addEventListener("keyup", updateToolbarActiveStates);
   bodyEl.addEventListener("mouseup", updateToolbarActiveStates);
 
+  // Find & Replace bar wiring
+  $("ed-find-close-btn").onclick = () => $("ed-find-bar").classList.add("hidden");
+  $("ed-replace-all-btn").onclick = () => {
+    const findStr = $("ed-find-input").value;
+    const repStr = $("ed-replace-input").value;
+    const icase = $("ed-find-icase").checked;
+    if (!findStr) return;
+    const escaped = findStr.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const rx = new RegExp(escaped, icase ? "gi" : "g");
+    const walker = document.createTreeWalker(bodyEl, NodeFilter.SHOW_TEXT, null);
+    let node;
+    let total = 0;
+    while ((node = walker.nextNode())) {
+      const matches = node.nodeValue.match(rx);
+      if (matches) {
+        total += matches.length;
+        node.nodeValue = node.nodeValue.replace(rx, repStr);
+      }
+    }
+    if (total > 0) markDirty();
+    showToast(isBn ? `${total} টি জায়গায় পরিবর্তন করা হয়েছে` : `Replaced ${total} occurrence(s)`);
+  };
+
   container.querySelectorAll(".tool-btn").forEach((btn) => {
-    // Prevent losing text selection when clicking toolbar buttons!
     btn.addEventListener("mousedown", (e) => e.preventDefault());
     btn.onclick = () => {
       const act = btn.dataset.act;
       bodyEl.focus();
-      if (act === "undo") {
-        document.execCommand("undo", false, null);
-      } else if (act === "redo") {
-        document.execCommand("redo", false, null);
-      } else if (act === "h1") {
-        toggleHeading("h1");
-      } else if (act === "h2") {
-        toggleHeading("h2");
-      } else if (act === "h3") {
-        toggleHeading("h3");
-      } else if (act === "bold") {
-        document.execCommand("bold", false, null);
-      } else if (act === "italic") {
-        document.execCommand("italic", false, null);
-      } else if (act === "underline") {
-        document.execCommand("underline", false, null);
-      } else if (act === "bullet") {
-        document.execCommand("insertUnorderedList", false, null);
-      } else if (act === "numbered") {
-        document.execCommand("insertOrderedList", false, null);
-      } else if (act === "checkbox") {
-        insertChecklistItem();
-      } else if (act === "table") {
-        const tblHtml = `<table class="rich-table wysiwyg-table"><tbody><tr><th>শিরোনাম ১</th><th>শিরোনাম ২</th></tr><tr><td>তথ্য ১</td><td>তথ্য ২</td></tr></tbody></table><p><br></p>`;
-        document.execCommand("insertHTML", false, tblHtml);
-      } else if (act === "link") {
-        const sel = window.getSelection();
-        const savedRange = sel && sel.rangeCount ? sel.getRangeAt(0).cloneRange() : null;
-        const selectedText = savedRange ? savedRange.toString().trim() : "";
-        const label = prompt("লিংকের লেখা:", selectedText || "Reference");
-        if (label === null) return;
-        const url = prompt("URL লিখুন:", "https://");
-        if (url && /^https?:\/\//i.test(url)) {
-          bodyEl.focus();
-          if (savedRange) {
-            sel.removeAllRanges();
-            sel.addRange(savedRange);
+      switch (act) {
+        case "undo": document.execCommand("undo", false, null); break;
+        case "redo": document.execCommand("redo", false, null); break;
+        case "normal": document.execCommand("formatBlock", false, "p"); break;
+        case "h1": toggleBlockTag("h1"); return;
+        case "h2": toggleBlockTag("h2"); return;
+        case "h3": toggleBlockTag("h3"); return;
+        case "quote": toggleBlockTag("blockquote"); return;
+        case "bold": document.execCommand("bold", false, null); break;
+        case "italic": document.execCommand("italic", false, null); break;
+        case "underline": document.execCommand("underline", false, null); break;
+        case "strike": document.execCommand("strikeThrough", false, null); break;
+        case "highlight": {
+          const curBg = (document.queryCommandValue("hiliteColor") || document.queryCommandValue("backColor") || "").toLowerCase();
+          const isYellow = curBg.includes("254, 240, 138") || curBg.includes("#fef08a") || curBg.includes("yellow");
+          document.execCommand("hiliteColor", false, isYellow ? "transparent" : "#fef08a");
+          break;
+        }
+        case "color": openColorSwatchModal(); return;
+        case "sup": document.execCommand("superscript", false, null); break;
+        case "sub": document.execCommand("subscript", false, null); break;
+        case "code": {
+          const sel = window.getSelection();
+          const txt = sel ? sel.toString() : "";
+          document.execCommand("insertHTML", false, `<code class="rich-code">${esc(txt || "code")}</code>&nbsp;`);
+          break;
+        }
+        case "clear": document.execCommand("removeFormat", false, null); break;
+        case "align-left": document.execCommand("justifyLeft", false, null); break;
+        case "align-center": document.execCommand("justifyCenter", false, null); break;
+        case "align-right": document.execCommand("justifyRight", false, null); break;
+        case "align-justify": document.execCommand("justifyFull", false, null); break;
+        case "bullet": document.execCommand("insertUnorderedList", false, null); break;
+        case "numbered": document.execCommand("insertOrderedList", false, null); break;
+        case "checkbox": insertChecklistItem(); return;
+        case "outdent": document.execCommand("outdent", false, null); break;
+        case "indent": document.execCommand("indent", false, null); break;
+        case "font": {
+          const next = state.editorFontFamily === "SANS" ? "SERIF" : state.editorFontFamily === "SERIF" ? "MONO" : "SANS";
+          state.editorFontFamily = next;
+          applyEditorFont();
+          break;
+        }
+        case "size-dec":
+          state.editorFontSizeScale = Math.max(0.8, Number((state.editorFontSizeScale - 0.1).toFixed(1)));
+          applyEditorFont();
+          break;
+        case "size-inc":
+          state.editorFontSizeScale = Math.min(1.5, Number((state.editorFontSizeScale + 0.1).toFixed(1)));
+          applyEditorFont();
+          break;
+        case "table": {
+          const tblHtml = `<table class="rich-table wysiwyg-table"><tbody><tr><th>শিরোনাম ১</th><th>শিরোনাম ২</th></tr><tr><td>তথ্য ১</td><td>তথ্য ২</td></tr></tbody></table><p><br></p>`;
+          document.execCommand("insertHTML", false, tblHtml);
+          break;
+        }
+        case "divider":
+          document.execCommand("insertHTML", false, `<hr class="rich-divider" /><p><br></p>`);
+          break;
+        case "timestamp": {
+          const stamp = new Date().toLocaleString(isBn ? "bn-BD" : "en-US", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+          document.execCommand("insertText", false, stamp + " ");
+          break;
+        }
+        case "find":
+          $("ed-find-bar").classList.toggle("hidden");
+          if (!$("ed-find-bar").classList.contains("hidden")) $("ed-find-input").focus();
+          return;
+        case "bijoy":
+          convertBijoyTextInEditor();
+          return;
+        case "link": {
+          const sel = window.getSelection();
+          const savedRange = sel && sel.rangeCount ? sel.getRangeAt(0).cloneRange() : null;
+          const selectedText = savedRange ? savedRange.toString().trim() : "";
+          const label = prompt(isBn ? "লিংকের লেখা:" : "Link label:", selectedText || "Reference");
+          if (label === null) return;
+          const url = prompt(isBn ? "URL লিখুন:" : "Enter URL:", "https://");
+          if (url && /^https?:\/\//i.test(url)) {
+            bodyEl.focus();
+            if (savedRange) {
+              sel.removeAllRanges();
+              sel.addRange(savedRange);
+            }
+            document.execCommand(
+              "insertHTML",
+              false,
+              `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" class="rich-link">${esc(label || url)}</a>&nbsp;`
+            );
           }
-          document.execCommand(
-            "insertHTML",
-            false,
-            `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" class="rich-link">${esc(label || url)}</a>&nbsp;`
-          );
+          break;
         }
       }
       markDirty();
@@ -975,7 +1295,9 @@ async function saveCurrentEditorNote(closeAfter = true) {
   if (!ctx) return;
   const title = $("ed-title")?.value.trim() || "শিরোনামহীন নোট";
   const bodyEl = $("ed-body");
-  const doc = bodyEl ? editorElementToRichDoc(bodyEl) : { blocks: [] };
+  const doc = bodyEl
+    ? editorElementToRichDoc(bodyEl, state.editorFontFamily, state.editorFontSizeScale)
+    : { blocks: [], fontFamily: state.editorFontFamily, fontSizeScale: state.editorFontSizeScale };
   const bodyJson = JSON.stringify(doc);
   const plainTextPreview = toPlainPreview(doc);
   const now = Date.now();
@@ -1149,7 +1471,9 @@ function renderKnowledge(container, query, data) {
     const catNotes = notes.filter((n) => n.parentType === "CATEGORY" && n.parentId === cat.id);
     const catFiles = files.filter((f) => f.parentType === "CATEGORY" && f.parentId === cat.id);
     const catColor = colorLongToCss(cat.colorHex);
-    const catEmoji = CATEGORY_ICON_EMOJI[cat.iconName] || "📁";
+    const catEmoji = resolveCategoryIconHtml(cat.iconName);
+    const catKey = "CATEGORY:" + cat.id;
+    const headingOnly = isHeadingOnly(catKey);
 
     container.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
@@ -1174,15 +1498,21 @@ function renderKnowledge(container, query, data) {
       </div>
 
       ${state.categoryTab === "notes" ? `
-        <div style="margin-bottom:12px;display:flex;justify-content:flex-end">
+        <div style="margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <div class="view-switcher" role="group" aria-label="Note display mode">
+            <button id="cat-mode-full" class="chip-btn ${!headingOnly ? "active" : ""}">${t("fullNote")}</button>
+            <button id="cat-mode-heading" class="chip-btn ${headingOnly ? "active" : ""}">${t("headingOnly")}</button>
+          </div>
           <button id="cat-add-note" class="btn-primary">${t("newNote")}</button>
         </div>
         <div class="list-stack">
-          ${catNotes.length ? catNotes.map((n) => `
+          ${catNotes.length ? catNotes.map((n) => {
+            const expanded = !headingOnly || state.expandedNoteIds.has(n.id);
+            return `
             <div class="card">
-              <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:8px">
+              <div class="${headingOnly ? "note-card-header-clickable" : ""}" data-toggle-note="${esc(n.id)}" style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;${expanded ? "margin-bottom:8px" : ""}">
                 <div>
-                  <div style="font-weight:800;font-size:16px">${esc(n.title)}</div>
+                  <div style="font-weight:800;font-size:16px">${headingOnly ? (expanded ? "▾ " : "▸ ") : ""}${esc(n.title)}</div>
                   <div class="muted-text" style="font-size:12px">${formatRelative(n.updatedAt)}</div>
                 </div>
                 <div style="display:flex;gap:6px">
@@ -1190,9 +1520,10 @@ function renderKnowledge(container, query, data) {
                   <button class="btn-danger btn-sm note-del-btn" data-id="${esc(n.id)}">${t("del")}</button>
                 </div>
               </div>
-              <div>${renderRichBlocksHtml(n.bodyJson, n.id)}</div>
+              ${expanded ? `<div>${renderRichBlocksHtml(n.bodyJson, n.id)}</div>` : ""}
             </div>
-          `).join("") : `<div class="card muted-text">${t("noNotes")}</div>`}
+          `;
+          }).join("") : `<div class="card muted-text">${t("noNotes")}</div>`}
         </div>
       ` : `
         <div id="pc-dropzone" class="dropzone">
@@ -1233,7 +1564,16 @@ function renderKnowledge(container, query, data) {
     });
 
     if (state.categoryTab === "notes") {
+      $("cat-mode-full").onclick = () => { setHeadingOnly(catKey, false); render(); };
+      $("cat-mode-heading").onclick = () => { setHeadingOnly(catKey, true); render(); };
       $("cat-add-note").onclick = () => openNoteEditor("CATEGORY", cat.id, null);
+      container.querySelectorAll(".note-card-header-clickable").forEach((hdr) => {
+        hdr.onclick = (e) => {
+          if (e.target.closest("button")) return;
+          toggleNoteExpanded(hdr.dataset.toggleNote);
+          render();
+        };
+      });
       container.querySelectorAll(".note-edit-btn").forEach((b) => {
         b.onclick = () => openNoteEditor("CATEGORY", cat.id, b.dataset.id);
       });
@@ -1271,22 +1611,32 @@ function renderKnowledge(container, query, data) {
 
   $("page-title").textContent = t("knowledgeBase");
   const visibleCats = query ? cats.filter((c) => c.name.toLowerCase().includes(query)) : cats;
+  const catGridClass = state.categoryView === "list" ? "kb-list" : state.categoryView === "tiles" ? "kb-tiles" : "kb-grid";
   container.innerHTML = `
-    <div class="section-head" style="margin-top:0">
+    <div class="section-head" style="margin-top:0;flex-wrap:wrap;gap:8px">
       <h3>${t("knowledgeBase")} (${visibleCats.length})</h3>
-      <button id="add-cat-btn" class="btn-primary">${t("newCategory")}</button>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <div class="view-switcher">
+          <button id="cat-view-grid" class="chip-btn ${state.categoryView === "grid" ? "active" : ""}">গ্রিড</button>
+          <button id="cat-view-tiles" class="chip-btn ${state.categoryView === "tiles" ? "active" : ""}">টাইলস</button>
+          <button id="cat-view-list" class="chip-btn ${state.categoryView === "list" ? "active" : ""}">লিস্ট</button>
+        </div>
+        <button id="add-cat-btn" class="btn-primary">${t("newCategory")}</button>
+      </div>
     </div>
     ${visibleCats.length === 0 ? `<div class="card muted-text">${t("noCategories")}</div>` : `
-      <div class="kb-grid">
+      <div class="${catGridClass}">
         ${visibleCats.map((c) => {
           const col = colorLongToCss(c.colorHex);
-          const emoji = CATEGORY_ICON_EMOJI[c.iconName] || "📁";
+          const emoji = resolveCategoryIconHtml(c.iconName);
           const cNotes = notes.filter((n) => n.parentType === "CATEGORY" && n.parentId === c.id).length;
           return `
             <div class="card cat-card" data-id="${esc(c.id)}">
               <div class="cat-icon-box" style="background:${col}1f;color:${col}">${emoji}</div>
-              <div style="font-weight:700;font-size:15px">${esc(c.name)}</div>
-              <div class="muted-text" style="font-size:11px">${cNotes} ${t("notesCount")}</div>
+              <div>
+                <div style="font-weight:700;font-size:15px">${esc(c.name)}</div>
+                <div class="muted-text" style="font-size:11px">${cNotes} ${t("notesCount")}</div>
+              </div>
             </div>
           `;
         }).join("")}
@@ -1295,10 +1645,16 @@ function renderKnowledge(container, query, data) {
   `;
 
   $("add-cat-btn").onclick = () => showCategoryModal();
+  $("cat-view-grid").onclick = () => { state.categoryView = "grid"; localStorage.setItem("ip_cat_view", "grid"); render(); };
+  $("cat-view-tiles").onclick = () => { state.categoryView = "tiles"; localStorage.setItem("ip_cat_view", "tiles"); render(); };
+  $("cat-view-list").onclick = () => { state.categoryView = "list"; localStorage.setItem("ip_cat_view", "list"); render(); };
   container.querySelectorAll(".cat-card").forEach((el) => {
     el.onclick = () => {
-      state.selectedCategoryId = el.dataset.id;
-      state.categoryTab = "notes";
+      const catId = el.dataset.id;
+      const hasNotes = notes.some((n) => n.parentType === "CATEGORY" && n.parentId === catId);
+      const hasFiles = files.some((f) => f.parentType === "CATEGORY" && f.parentId === catId);
+      state.selectedCategoryId = catId;
+      state.categoryTab = !hasNotes && hasFiles ? "files" : "notes";
       render();
     };
   });
@@ -1317,6 +1673,9 @@ function renderTasks(container, query, data) {
     const taskNotes = notes.filter((n) => n.parentType === "TASK" && n.parentId === task.id);
     const taskFiles = files.filter((f) => f.parentType === "TASK" && f.parentId === task.id);
 
+    const taskKey = "TASK:" + task.id;
+    const headingOnly = isHeadingOnly(taskKey);
+
     container.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
         <button id="back-tasks" class="btn-secondary">${t("back")}</button>
@@ -1334,7 +1693,7 @@ function renderTasks(container, query, data) {
             <option value="PENDING" ${task.status === "PENDING" ? "selected" : ""}>${t("pending")}</option>
             <option value="COMPLETED" ${task.status === "COMPLETED" ? "selected" : ""}>${t("completed")}</option>
           </select>
-          ${linkedCat ? `<button id="t-open-cat" class="chip-btn">📁 ${esc(linkedCat.name)}</button>` : ""}
+          ${linkedCat ? `<button id="t-open-cat" class="chip-btn">${resolveCategoryIconHtml(linkedCat.iconName)} ${esc(linkedCat.name)}</button>` : ""}
         </div>
         <div class="muted-text" style="font-size:13px;margin-top:8px">
           Start: ${formatDate(task.startDate)} • Deadline: ${formatDate(task.deadline)}
@@ -1342,16 +1701,24 @@ function renderTasks(container, query, data) {
         ${task.description ? `<p style="margin:10px 0 0">${esc(task.description)}</p>` : ""}
       </div>
 
-      <div class="section-head">
+      <div class="section-head" style="flex-wrap:wrap;gap:8px">
         <h3>${t("notes")} (${taskNotes.length})</h3>
-        <button id="t-add-note" class="btn-primary btn-sm">${t("newNote")}</button>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <div class="view-switcher">
+            <button id="t-mode-full" class="chip-btn ${!headingOnly ? "active" : ""}">${t("fullNote")}</button>
+            <button id="t-mode-heading" class="chip-btn ${headingOnly ? "active" : ""}">${t("headingOnly")}</button>
+          </div>
+          <button id="t-add-note" class="btn-primary btn-sm">${t("newNote")}</button>
+        </div>
       </div>
       <div class="list-stack" style="margin-bottom:16px">
-        ${taskNotes.length ? taskNotes.map((n) => `
+        ${taskNotes.length ? taskNotes.map((n) => {
+          const expanded = !headingOnly || state.expandedNoteIds.has(n.id);
+          return `
           <div class="card">
-            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:6px">
+            <div class="${headingOnly ? "note-card-header-clickable" : ""}" data-toggle-note="${esc(n.id)}" style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;${expanded ? "margin-bottom:6px" : ""}">
               <div>
-                <div style="font-weight:700">${esc(n.title)}</div>
+                <div style="font-weight:700">${headingOnly ? (expanded ? "▾ " : "▸ ") : ""}${esc(n.title)}</div>
                 <div class="muted-text" style="font-size:12px">${formatRelative(n.updatedAt)}</div>
               </div>
               <div style="display:flex;gap:6px">
@@ -1359,9 +1726,10 @@ function renderTasks(container, query, data) {
                 <button class="btn-danger btn-sm t-note-del" data-id="${esc(n.id)}">${t("del")}</button>
               </div>
             </div>
-            <div>${renderRichBlocksHtml(n.bodyJson, n.id)}</div>
+            ${expanded ? `<div>${renderRichBlocksHtml(n.bodyJson, n.id)}</div>` : ""}
           </div>
-        `).join("") : `<div class="card muted-text">${t("noNotes")}</div>`}
+        `;
+        }).join("") : `<div class="card muted-text">${t("noNotes")}</div>`}
       </div>
 
       <div class="section-head">
@@ -1401,6 +1769,15 @@ function renderTasks(container, query, data) {
       await pushSnapshotToDrive();
     };
     if ($("t-open-cat")) $("t-open-cat").onclick = () => setRoute("knowledge", { categoryId: linkedCat.id });
+    $("t-mode-full").onclick = () => { setHeadingOnly(taskKey, false); render(); };
+    $("t-mode-heading").onclick = () => { setHeadingOnly(taskKey, true); render(); };
+    container.querySelectorAll(".note-card-header-clickable").forEach((hdr) => {
+      hdr.onclick = (e) => {
+        if (e.target.closest("button")) return;
+        toggleNoteExpanded(hdr.dataset.toggleNote);
+        render();
+      };
+    });
     $("t-add-note").onclick = () => openNoteEditor("TASK", task.id, null);
     container.querySelectorAll(".t-note-edit").forEach((b) => (b.onclick = () => openNoteEditor("TASK", task.id, b.dataset.id)));
     container.querySelectorAll(".t-note-del").forEach((b) => {
@@ -1441,10 +1818,11 @@ function renderTasks(container, query, data) {
       <div><strong style="color:var(--danger)">${overdue}</strong><div class="muted-text" style="font-size:12px">${t("overdue")}</div></div>
     </div>
 
-    <div class="section-head" style="margin-top:0">
-      <div style="display:flex;gap:6px">
-        <button id="t-view-cards" class="btn-secondary btn-sm">কার্ড</button>
-        <button id="t-view-table" class="btn-secondary btn-sm">টেবিল</button>
+    <div class="section-head" style="margin-top:0;flex-wrap:wrap;gap:8px">
+      <div class="view-switcher">
+        <button id="t-view-cards" class="chip-btn ${state.taskView === "cards" ? "active" : ""}">কার্ড</button>
+        <button id="t-view-grid" class="chip-btn ${state.taskView === "grid" ? "active" : ""}">গ্রিড</button>
+        <button id="t-view-table" class="chip-btn ${state.taskView === "table" ? "active" : ""}">টেবিল</button>
       </div>
       <button id="add-task-btn" class="btn-primary">${t("newTask")}</button>
     </div>
@@ -1476,7 +1854,7 @@ function renderTasks(container, query, data) {
         </table>
       </div>
     ` : `
-      <div class="list-stack">
+      <div class="${state.taskView === "grid" ? "task-grid" : "list-stack"}">
         ${filtered.map((x) => {
           const cat = cats.find((c) => c.id === x.categoryId);
           const isOver = x.deadline && x.deadline < now && x.status !== "COMPLETED";
@@ -1491,7 +1869,7 @@ function renderTasks(container, query, data) {
               </div>
               <div class="muted-text" style="font-size:13px;margin-top:6px">
                 Start: ${formatDate(x.startDate)} • Deadline: ${formatDate(x.deadline)}
-                ${cat ? ` • 📁 ${esc(cat.name)}` : ""}
+                ${cat ? ` • ${resolveCategoryIconHtml(cat.iconName)} ${esc(cat.name)}` : ""}
               </div>
             </div>
           `;
@@ -1502,6 +1880,7 @@ function renderTasks(container, query, data) {
 
   $("add-task-btn").onclick = () => showTaskModal();
   $("t-view-cards").onclick = () => { state.taskView = "cards"; localStorage.setItem("ip_task_view", "cards"); render(); };
+  $("t-view-grid").onclick = () => { state.taskView = "grid"; localStorage.setItem("ip_task_view", "grid"); render(); };
   $("t-view-table").onclick = () => { state.taskView = "table"; localStorage.setItem("ip_task_view", "table"); render(); };
   container.querySelectorAll(".t-filter-chip").forEach((c) => {
     c.onclick = () => { state.taskFilter = c.dataset.k; render(); };
