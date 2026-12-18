@@ -230,6 +230,7 @@ class SyncEngine(
                                 when (val r = driveApi.deleteDriveFile(dId)) {
                                     is DriveResult.Success -> {
                                         updatedManifestEntries.remove(fileEntity.id)
+                                        db.vaultFileDao().upsert(fileEntity.copy(driveFileId = null, updatedAt = System.currentTimeMillis()))
                                         db.syncQueueDao().deleteById(item.id)
                                     }
                                     is DriveResult.Error -> {
@@ -393,20 +394,27 @@ class SyncEngine(
             if (local == null) {
                 db.categoryDao().upsert(rCat.copy(syncState = SyncState.SYNCED.name))
             } else if (local.syncState == SyncState.PENDING.name && local.checksum != rCat.checksum && rCat.updatedAt > local.updatedAt) {
-                db.conflictDao().upsert(
-                    ConflictEntity(
-                        id = UUID.randomUUID().toString(),
-                        entityType = "CATEGORY",
-                        entityId = local.id,
-                        title = local.name,
-                        localJson = json.encodeToString(local),
-                        remoteJson = json.encodeToString(rCat),
-                        localUpdatedAt = local.updatedAt,
-                        remoteUpdatedAt = rCat.updatedAt,
-                        createdAt = System.currentTimeMillis()
+                if (local.deletedAt != null && rCat.deletedAt != null) {
+                    db.categoryDao().upsert(rCat.copy(syncState = SyncState.SYNCED.name))
+                } else {
+                    db.conflictDao().upsert(
+                        ConflictEntity(
+                            id = UUID.randomUUID().toString(),
+                            entityType = "CATEGORY",
+                            entityId = local.id,
+                            title = local.name,
+                            localJson = json.encodeToString(local),
+                            remoteJson = json.encodeToString(rCat),
+                            localUpdatedAt = local.updatedAt,
+                            remoteUpdatedAt = rCat.updatedAt,
+                            createdAt = System.currentTimeMillis()
+                        )
                     )
-                )
-            } else if (rCat.updatedAt > local.updatedAt && local.syncState != SyncState.PENDING.name) {
+                }
+            } else if (
+                (rCat.updatedAt > local.updatedAt || (rCat.updatedAt == local.updatedAt && rCat.deletedAt != null && local.deletedAt == null)) &&
+                local.syncState != SyncState.PENDING.name
+            ) {
                 db.categoryDao().upsert(rCat.copy(syncState = SyncState.SYNCED.name))
             }
         }
@@ -417,20 +425,27 @@ class SyncEngine(
             if (local == null) {
                 db.taskDao().upsert(rTask.copy(syncState = SyncState.SYNCED.name))
             } else if (local.syncState == SyncState.PENDING.name && local.checksum != rTask.checksum && rTask.updatedAt > local.updatedAt) {
-                db.conflictDao().upsert(
-                    ConflictEntity(
-                        id = UUID.randomUUID().toString(),
-                        entityType = "TASK",
-                        entityId = local.id,
-                        title = local.title,
-                        localJson = json.encodeToString(local),
-                        remoteJson = json.encodeToString(rTask),
-                        localUpdatedAt = local.updatedAt,
-                        remoteUpdatedAt = rTask.updatedAt,
-                        createdAt = System.currentTimeMillis()
+                if (local.deletedAt != null && rTask.deletedAt != null) {
+                    db.taskDao().upsert(rTask.copy(syncState = SyncState.SYNCED.name))
+                } else {
+                    db.conflictDao().upsert(
+                        ConflictEntity(
+                            id = UUID.randomUUID().toString(),
+                            entityType = "TASK",
+                            entityId = local.id,
+                            title = local.title,
+                            localJson = json.encodeToString(local),
+                            remoteJson = json.encodeToString(rTask),
+                            localUpdatedAt = local.updatedAt,
+                            remoteUpdatedAt = rTask.updatedAt,
+                            createdAt = System.currentTimeMillis()
+                        )
                     )
-                )
-            } else if (rTask.updatedAt > local.updatedAt && local.syncState != SyncState.PENDING.name) {
+                }
+            } else if (
+                (rTask.updatedAt > local.updatedAt || (rTask.updatedAt == local.updatedAt && rTask.deletedAt != null && local.deletedAt == null)) &&
+                local.syncState != SyncState.PENDING.name
+            ) {
                 db.taskDao().upsert(rTask.copy(syncState = SyncState.SYNCED.name))
             }
         }
@@ -441,20 +456,27 @@ class SyncEngine(
             if (local == null) {
                 db.noteDao().upsert(rNote.copy(syncState = SyncState.SYNCED.name))
             } else if (local.syncState == SyncState.PENDING.name && local.checksum != rNote.checksum && rNote.updatedAt > local.updatedAt) {
-                db.conflictDao().upsert(
-                    ConflictEntity(
-                        id = UUID.randomUUID().toString(),
-                        entityType = "NOTE",
-                        entityId = local.id,
-                        title = local.title.ifBlank { "Untitled Note" },
-                        localJson = json.encodeToString(local),
-                        remoteJson = json.encodeToString(rNote),
-                        localUpdatedAt = local.updatedAt,
-                        remoteUpdatedAt = rNote.updatedAt,
-                        createdAt = System.currentTimeMillis()
+                if (local.deletedAt != null && rNote.deletedAt != null) {
+                    db.noteDao().upsert(rNote.copy(syncState = SyncState.SYNCED.name))
+                } else {
+                    db.conflictDao().upsert(
+                        ConflictEntity(
+                            id = UUID.randomUUID().toString(),
+                            entityType = "NOTE",
+                            entityId = local.id,
+                            title = local.title.ifBlank { "Untitled Note" },
+                            localJson = json.encodeToString(local),
+                            remoteJson = json.encodeToString(rNote),
+                            localUpdatedAt = local.updatedAt,
+                            remoteUpdatedAt = rNote.updatedAt,
+                            createdAt = System.currentTimeMillis()
+                        )
                     )
-                )
-            } else if (rNote.updatedAt > local.updatedAt && local.syncState != SyncState.PENDING.name) {
+                }
+            } else if (
+                (rNote.updatedAt > local.updatedAt || (rNote.updatedAt == local.updatedAt && rNote.deletedAt != null && local.deletedAt == null)) &&
+                local.syncState != SyncState.PENDING.name
+            ) {
                 db.noteDao().upsert(rNote.copy(syncState = SyncState.SYNCED.name))
             }
         }
@@ -471,7 +493,10 @@ class SyncEngine(
                         uploadStatus = if (rFile.driveFileId != null) FileUploadStatus.SYNCED.name else FileUploadStatus.PENDING.name
                     )
                 )
-            } else if (rFile.updatedAt > local.updatedAt) {
+            } else if (
+                rFile.updatedAt > local.updatedAt ||
+                (rFile.updatedAt == local.updatedAt && rFile.deletedAt != null && local.deletedAt == null)
+            ) {
                 db.vaultFileDao().upsert(
                     rFile.copy(
                         localPath = local.localPath,

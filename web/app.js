@@ -240,7 +240,68 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
-async function syncFromDrive() {
+function softDeleteRecord(item) {
+  if (!item) return;
+  const now = Date.now();
+  item.deletedAt = now;
+  item.updatedAt = now;
+  item.version = (item.version || 1) + 1;
+}
+
+function mergeRecordArrays(localArr = [], remoteArr = []) {
+  const map = new Map();
+  for (const r of remoteArr) {
+    if (r && r.id) map.set(r.id, { ...r });
+  }
+  for (const l of localArr) {
+    if (!l || !l.id) continue;
+    const r = map.get(l.id);
+    if (!r) {
+      map.set(l.id, { ...l });
+    } else {
+      const lTime = Number(l.updatedAt || 0);
+      const rTime = Number(r.updatedAt || 0);
+      if (lTime > rTime) {
+        map.set(l.id, { ...l });
+      } else if (lTime === rTime && l.deletedAt && !r.deletedAt) {
+        map.set(l.id, { ...l });
+      }
+    }
+  }
+  return Array.from(map.values());
+}
+
+function mergeSnapshots(localSnap, remoteSnap) {
+  if (!remoteSnap || typeof remoteSnap !== "object") return localSnap;
+  const histMap = new Map();
+  for (const h of [...(remoteSnap.versionHistory || []), ...(localSnap.versionHistory || [])]) {
+    if (h && h.id) histMap.set(h.id, h);
+  }
+  const lSet = localSnap.settings || {};
+  const rSet = remoteSnap.settings || {};
+  const settings = Number(rSet.updatedAt || 0) >= Number(lSet.updatedAt || 0)
+    ? { ...lSet, ...rSet }
+    : { ...rSet, ...lSet };
+
+  return {
+    ...localSnap,
+    ...remoteSnap,
+    deviceId: localSnap.deviceId,
+    revision: Math.max(Number(localSnap.revision || 0), Number(remoteSnap.revision || 0)),
+    updatedAt: Math.max(Number(localSnap.updatedAt || 0), Number(remoteSnap.updatedAt || 0)),
+    categories: mergeRecordArrays(localSnap.categories || [], remoteSnap.categories || []),
+    tasks: mergeRecordArrays(localSnap.tasks || [], remoteSnap.tasks || []),
+    notes: mergeRecordArrays(localSnap.notes || [], remoteSnap.notes || []),
+    files: mergeRecordArrays(localSnap.files || [], remoteSnap.files || []),
+    versionHistory: Array.from(histMap.values()),
+    settings
+  };
+}
+
+let syncInFlight = false;
+
+async function syncFromDrive(quiet = false) {
+  if (syncInFlight) return;
   if (!navigator.onLine) {
     updateOnlineBanner();
     setSyncPill("Offline");
@@ -250,23 +311,28 @@ async function syncFromDrive() {
     setSyncPill("Reconnect");
     return;
   }
-  setSyncPill("Syncing...");
+  syncInFlight = true;
+  if (!quiet) setSyncPill("Syncing...");
   try {
     const folders = await drive.ensureFolders();
     const sharedMeta = await drive.findFile("shared_data.json", folders.sharedDataId);
     if (sharedMeta) {
       const remote = await drive.downloadJson(sharedMeta.id);
       if (remote && typeof remote === "object") {
-        state.snapshot = {
-          ...state.snapshot,
-          ...remote,
-          categories: remote.categories || [],
-          tasks: remote.tasks || [],
-          notes: remote.notes || [],
-          files: remote.files || [],
-          versionHistory: remote.versionHistory || [],
-          settings: { ...state.snapshot.settings, ...(remote.settings || {}) }
-        };
+        const merged = mergeSnapshots(state.snapshot, remote);
+        state.snapshot = merged;
+        // If local had newer deletions/edits not yet in remote, push merged snapshot back
+        const localNewer =
+          Number(merged.updatedAt || 0) > Number(remote.updatedAt || 0) ||
+          JSON.stringify(merged.files) !== JSON.stringify(remote.files || []) ||
+          JSON.stringify(merged.notes) !== JSON.stringify(remote.notes || []) ||
+          JSON.stringify(merged.tasks) !== JSON.stringify(remote.tasks || []) ||
+          JSON.stringify(merged.categories) !== JSON.stringify(remote.categories || []);
+        if (localNewer) {
+          state.snapshot.updatedAt = Date.now();
+          state.snapshot.revision = Number(remote.revision || 0) + 1;
+          await drive.uploadJson("shared_data.json", folders.sharedDataId, state.snapshot, sharedMeta.id);
+        }
       }
     }
 
@@ -290,7 +356,7 @@ async function syncFromDrive() {
     applySyncedTheme();
     updateNavTranslations();
     setSyncPill("Synced ✓");
-    render();
+    if (!state.editorContext) render();
   } catch (err) {
     if (err.message === "AUTH_REQUIRED") {
       state.accessToken = null;
@@ -301,6 +367,8 @@ async function syncFromDrive() {
       setSyncPill("Retry Sync");
       console.warn("Drive sync failed:", err.message);
     }
+  } finally {
+    syncInFlight = false;
   }
 }
 
@@ -318,12 +386,21 @@ async function pushSnapshotToDrive() {
   try {
     const folders = await drive.ensureFolders();
     const sharedMeta = await drive.findFile("shared_data.json", folders.sharedDataId);
+    if (sharedMeta) {
+      try {
+        const remote = await drive.downloadJson(sharedMeta.id);
+        if (remote && typeof remote === "object") {
+          state.snapshot = mergeSnapshots(state.snapshot, remote);
+        }
+      } catch (_) {}
+    }
     state.snapshot.updatedAt = Date.now();
     state.snapshot.revision = (state.snapshot.revision || 0) + 1;
     await drive.uploadJson("shared_data.json", folders.sharedDataId, state.snapshot, sharedMeta?.id || null);
     saveCachedSnapshot();
     state.unsavedWork = false;
     setSyncPill("Synced ✓");
+    if (!state.editorContext) render();
   } catch (err) {
     if (err.message === "AUTH_REQUIRED") {
       state.accessToken = null;
@@ -1146,7 +1223,7 @@ function renderKnowledge(container, query, data) {
     $("cat-edit-btn").onclick = () => showCategoryModal(cat);
     $("cat-del-btn").onclick = async () => {
       if (!confirm(`"${cat.name}" ক্যাটাগরিটি রিসাইকেল বিনে পাঠাবেন?`)) return;
-      cat.deletedAt = Date.now();
+      softDeleteRecord(cat);
       state.selectedCategoryId = null;
       render();
       await pushSnapshotToDrive();
@@ -1164,7 +1241,7 @@ function renderKnowledge(container, query, data) {
         b.onclick = async () => {
           const n = state.snapshot.notes.find((x) => x.id === b.dataset.id);
           if (n && confirm("নোটটি মুছবেন?")) {
-            n.deletedAt = Date.now();
+            softDeleteRecord(n);
             render();
             await pushSnapshotToDrive();
           }
@@ -1181,8 +1258,8 @@ function renderKnowledge(container, query, data) {
       container.querySelectorAll(".file-del-btn").forEach((b) => {
         b.onclick = async () => {
           const f = state.snapshot.files.find((x) => x.id === b.dataset.id);
-          if (f && confirm("ফাইলটি তালিকা থেকে মুছবেন?")) {
-            f.deletedAt = Date.now();
+          if (f && confirm("ফাইলটি মুছবেন?")) {
+            softDeleteRecord(f);
             render();
             await pushSnapshotToDrive();
           }
@@ -1311,7 +1388,7 @@ function renderTasks(container, query, data) {
     $("t-edit-btn").onclick = () => showTaskModal(task);
     $("t-del-btn").onclick = async () => {
       if (!confirm(`"${task.title}" টাস্কটি মুছবেন?`)) return;
-      task.deletedAt = Date.now();
+      softDeleteRecord(task);
       state.selectedTaskId = null;
       render();
       await pushSnapshotToDrive();
@@ -1319,6 +1396,7 @@ function renderTasks(container, query, data) {
     $("t-status-select").onchange = async (e) => {
       task.status = e.target.value;
       task.updatedAt = Date.now();
+      task.version = (task.version || 1) + 1;
       render();
       await pushSnapshotToDrive();
     };
@@ -1328,7 +1406,7 @@ function renderTasks(container, query, data) {
     container.querySelectorAll(".t-note-del").forEach((b) => {
       b.onclick = async () => {
         const n = state.snapshot.notes.find((x) => x.id === b.dataset.id);
-        if (n && confirm("নোটটি মুছবেন?")) { n.deletedAt = Date.now(); render(); await pushSnapshotToDrive(); }
+        if (n && confirm("নোটটি মুছবেন?")) { softDeleteRecord(n); render(); await pushSnapshotToDrive(); }
       };
     });
     attachNoteCheckboxHandlers(container);
@@ -1337,7 +1415,7 @@ function renderTasks(container, query, data) {
     container.querySelectorAll(".t-file-del").forEach((b) => {
       b.onclick = async () => {
         const f = state.snapshot.files.find((x) => x.id === b.dataset.id);
-        if (f && confirm("ফাইলটি মুছবেন?")) { f.deletedAt = Date.now(); render(); await pushSnapshotToDrive(); }
+        if (f && confirm("ফাইলটি মুছবেন?")) { softDeleteRecord(f); render(); await pushSnapshotToDrive(); }
       };
     });
     return;
@@ -1651,3 +1729,15 @@ $("sync-indicator").onclick = () => {
     syncFromDrive();
   }
 };
+
+// Auto-sync when returning to the web tab or periodically while active
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && state.accessToken && !state.editorContext) {
+    syncFromDrive(true);
+  }
+});
+setInterval(() => {
+  if (document.visibilityState === "visible" && state.accessToken && !state.editorContext && !state.unsavedWork) {
+    syncFromDrive(true);
+  }
+}, 25000);
