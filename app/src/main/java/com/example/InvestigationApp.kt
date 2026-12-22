@@ -19,9 +19,9 @@ class InvestigationApp : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
-        container.reminderScheduler.ensureChannels()
 
         appScope.launch {
+            container.reminderScheduler.ensureChannels()
             container.preferences.ensureDeviceId()
             container.pinLockManager.initializeLockState()
             val prefs = container.preferences.stateFlow.first()

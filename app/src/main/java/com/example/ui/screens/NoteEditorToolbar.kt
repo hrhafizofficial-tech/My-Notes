@@ -57,6 +57,8 @@ fun WordStyleEditorToolbar(
     onChangeFontSize: (Float) -> Unit,
     onClearFormatting: () -> Unit,
     onInsertDivider: () -> Unit,
+    onInsertPageBreak: () -> Unit = {},
+    onPasteFromWord: () -> Unit = {},
     onInsertTimestamp: () -> Unit,
     onOpenColorPicker: () -> Unit,
     onOpenTableDialog: () -> Unit,
@@ -369,6 +371,22 @@ fun WordStyleEditorToolbar(
                     onClick = onInsertDivider
                 ) {
                     Icon(Icons.Filled.HorizontalRule, contentDescription = "Insert Divider", modifier = Modifier.size(18.dp))
+                }
+                ToolbarActionIcon(
+                    enabled = true,
+                    contentDescription = if (isBn) "পাতা বিরতি (Page Break)" else "Insert Page Break",
+                    testTag = "toolbar_page_break",
+                    onClick = onInsertPageBreak
+                ) {
+                    Icon(Icons.Filled.NoteAdd, contentDescription = "Insert Page Break", modifier = Modifier.size(18.dp))
+                }
+                ToolbarActionIcon(
+                    enabled = true,
+                    contentDescription = if (isBn) "ওয়ার্ড ফরম্যাটিং সহ পেস্ট" else "Paste with Word Formatting",
+                    testTag = "toolbar_paste_word",
+                    onClick = onPasteFromWord
+                ) {
+                    Icon(Icons.Filled.ContentPasteGo, contentDescription = "Paste from Word", modifier = Modifier.size(18.dp))
                 }
                 ToolbarActionIcon(
                     enabled = true,

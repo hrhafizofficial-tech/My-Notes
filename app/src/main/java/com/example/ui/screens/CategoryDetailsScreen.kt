@@ -93,6 +93,16 @@ fun CategoryDetailsScreen(
     var deleteNoteTarget by remember { mutableStateOf<NoteEntity?>(null) }
     var noteSelectMode by remember { mutableStateOf(false) }
     var selectedNoteIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var noteSearchQuery by remember(category.id) { mutableStateOf("") }
+    val isBn = strings.navHome == "হোম"
+    val filteredNotes = remember(notes, noteSearchQuery) {
+        val q = noteSearchQuery.trim()
+        if (q.isBlank()) notes
+        else notes.filter {
+            it.title.contains(q, ignoreCase = true) ||
+                it.plainTextPreview.contains(q, ignoreCase = true)
+        }
+    }
 
     val catColor = Color(category.colorHex)
 
@@ -313,34 +323,69 @@ fun CategoryDetailsScreen(
                             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 84.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
+                            item(key = "cat_note_search_bar") {
+                                OutlinedTextField(
+                                    value = noteSearchQuery,
+                                    onValueChange = { noteSearchQuery = it },
+                                    placeholder = { Text(if (isBn) "নোট খুঁজুন..." else "Search notes...") },
+                                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                                    trailingIcon = {
+                                        if (noteSearchQuery.isNotEmpty()) {
+                                            IconButton(onClick = { noteSearchQuery = "" }) {
+                                                Icon(Icons.Filled.Close, contentDescription = "Clear search")
+                                            }
+                                        }
+                                    },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedContainerColor = MaterialTheme.colorScheme.surface,
+                                        unfocusedContainerColor = MaterialTheme.colorScheme.surface
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("cat_notes_search_input")
+                                )
+                            }
                             item(key = "cat_note_mode_toggle") {
                                 NoteDisplayModeToggleBar(
                                     strings = strings,
-                                    noteCount = notes.size,
+                                    noteCount = filteredNotes.size,
                                     headingOnlyMode = headingOnlyMode,
                                     onToggleHeadingOnly = onToggleHeadingOnly,
                                     testTagPrefix = "cat_note_display"
                                 )
                             }
-                            items(notes, key = { it.id }) { note ->
-                                InlineNoteCard(
-                                    strings = strings,
-                                    note = note,
-                                    selectionMode = noteSelectMode,
-                                    isSelected = note.id in selectedNoteIds,
-                                    headingOnlyDefault = headingOnlyMode,
-                                    onToggleSelect = {
-                                        selectedNoteIds = if (note.id in selectedNoteIds) selectedNoteIds - note.id else selectedNoteIds + note.id
-                                    },
-                                    onEdit = { onEditNote(note) },
-                                    onDelete = { deleteNoteTarget = note },
-                                    onToggleCheckbox = { idx, checked -> onToggleCheckbox(note, idx, checked) },
-                                    onExportPdf = { onExportNote(note, false) },
-                                    onExportWord = { onExportNote(note, true) },
-                                    onExportBundle = { onExportNotesBundle(listOf(note), emptyList(), note.title.ifBlank { "Note" }) },
-                                    onMoveNote = onMoveNote?.let { cb -> { cb(note) } },
-                                    onOpenNoteImage = onOpenNoteImage
-                                )
+                            if (filteredNotes.isEmpty()) {
+                                item(key = "cat_notes_empty_search") {
+                                    Text(
+                                        text = strings.noResults,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        modifier = Modifier.padding(vertical = 20.dp)
+                                    )
+                                }
+                            } else {
+                                items(filteredNotes, key = { it.id }) { note ->
+                                    InlineNoteCard(
+                                        strings = strings,
+                                        note = note,
+                                        selectionMode = noteSelectMode,
+                                        isSelected = note.id in selectedNoteIds,
+                                        headingOnlyDefault = headingOnlyMode,
+                                        onToggleSelect = {
+                                            selectedNoteIds = if (note.id in selectedNoteIds) selectedNoteIds - note.id else selectedNoteIds + note.id
+                                        },
+                                        onEdit = { onEditNote(note) },
+                                        onDelete = { deleteNoteTarget = note },
+                                        onToggleCheckbox = { idx, checked -> onToggleCheckbox(note, idx, checked) },
+                                        onExportPdf = { onExportNote(note, false) },
+                                        onExportWord = { onExportNote(note, true) },
+                                        onExportBundle = { onExportNotesBundle(listOf(note), emptyList(), note.title.ifBlank { "Note" }) },
+                                        onMoveNote = onMoveNote?.let { cb -> { cb(note) } },
+                                        onOpenNoteImage = onOpenNoteImage
+                                    )
+                                }
                             }
                         }
                     }

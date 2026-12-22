@@ -29,20 +29,29 @@ class AppContainer(context: Context) {
     val preferences = AppPreferences(appContext, cryptoManager)
     val db = AppDatabase.getInstance(appContext)
 
-    val okHttpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(25, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .writeTimeout(120, TimeUnit.SECONDS)
-        .build()
+    val okHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .writeTimeout(120, TimeUnit.SECONDS)
+            .build()
+    }
 
-    val driveAuthManager = DriveAuthManager(appContext, preferences, okHttpClient)
-    val driveApiClient = DriveApiClient(appContext, preferences, okHttpClient)
-    val syncEngine = SyncEngine(db, preferences, driveApiClient, cryptoManager)
-    val backupManager = BackupManager(appContext, db, preferences, cryptoManager, driveApiClient)
-    val fileVaultManager = FileVaultManager(appContext, db, driveApiClient, cryptoManager)
-    val noteBundleManager = NoteBundleManager(appContext, db, fileVaultManager, cryptoManager)
-    val wifiTransferManager = WifiTransferManager(appContext, db, cryptoManager, backupManager)
-    val reminderScheduler = TaskReminderScheduler(appContext)
+    val driveAuthManager by lazy { DriveAuthManager(appContext, preferences, okHttpClient) }
+    val driveApiClient by lazy {
+        DriveApiClient(
+            context = appContext,
+            preferences = preferences,
+            okHttpClient = okHttpClient,
+            tokenRefresher = { driveAuthManager.trySilentTokenRefresh() }
+        )
+    }
+    val syncEngine by lazy { SyncEngine(db, preferences, driveApiClient, cryptoManager) }
+    val backupManager by lazy { BackupManager(appContext, db, preferences, cryptoManager, driveApiClient) }
+    val fileVaultManager by lazy { FileVaultManager(appContext, db, driveApiClient, cryptoManager) }
+    val noteBundleManager by lazy { NoteBundleManager(appContext, db, fileVaultManager, cryptoManager) }
+    val wifiTransferManager by lazy { WifiTransferManager(appContext, db, cryptoManager, backupManager) }
+    val reminderScheduler by lazy { TaskReminderScheduler(appContext) }
     val pinLockManager = PinLockManager(preferences, cryptoManager)
 
     fun triggerBackgroundSyncIfConnected() {

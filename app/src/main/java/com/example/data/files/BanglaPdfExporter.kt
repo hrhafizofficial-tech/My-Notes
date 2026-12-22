@@ -322,6 +322,10 @@ class BanglaPdfExporter(private val context: Context) {
                         numCounter = 0
                         y += 6f
                     }
+                    trimmed == "===PAGEBREAK===" || trimmed.equals("[PAGEBREAK]", ignoreCase = true) -> {
+                        numCounter = 0
+                        newPage()
+                    }
                     trimmed == "---" || trimmed == "***" -> {
                         numCounter = 0
                         ensureSpace(16f)

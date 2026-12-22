@@ -2,6 +2,8 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.app.Activity
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.speech.RecognizerIntent
@@ -41,6 +43,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.AppStrings
 import com.example.core.BijoyToUnicodeConverter
+import com.example.core.WordHtmlPasteConverter
 import com.example.data.local.entity.SyncState
 import com.example.ui.components.AudioMemoPlayerDialog
 import com.example.ui.components.OcrResultDialog
@@ -486,6 +489,59 @@ fun NoteEditorScreen(
                     onChangeFontSize = { nextScale -> viewModel.updateFontSizeScale(nextScale) },
                     onClearFormatting = { applyEditorChange(editorState.clearFormattingAtSelection(), true) },
                     onInsertDivider = { applyEditorChange(editorState.insertDivider(), true) },
+                    onInsertPageBreak = {
+                        applyEditorChange(editorState.insertPageBreak(), true)
+                        scope.launch {
+                            snackbarHostState.showSnackbar(
+                                if (isBn) "নতুন পাতা বিরতি (Page Break) যুক্ত হয়েছে।"
+                                else "Page break inserted."
+                            )
+                        }
+                    },
+                    onPasteFromWord = {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        val clip = cm?.primaryClip
+                        val item = if (clip != null && clip.itemCount > 0) clip.getItemAt(0) else null
+                        val htmlText = item?.htmlText
+                        val plainText = item?.coerceToText(context)?.toString().orEmpty()
+                        when {
+                            !htmlText.isNullOrBlank() && WordHtmlPasteConverter.isLikelyRichHtml(htmlText) -> {
+                                val res = WordHtmlPasteConverter.convertHtmlToMarkup(htmlText)
+                                if (res.markup.isNotBlank()) {
+                                    applyEditorChange(editorState.insertRichMarkupAtSelection(res.markup), true)
+                                    scope.launch {
+                                        val msg = when {
+                                            res.convertedBijoy && isBn -> "ফরম্যাটিং সহ পেস্ট হয়েছে এবং বিজয়→ইউনিকোড হয়েছে।"
+                                            res.convertedBijoy -> "Pasted with Word formatting & converted Bijoy text."
+                                            isBn -> "ওয়ার্ড ফরম্যাটিং সহ লেখা পেস্ট হয়েছে।"
+                                            else -> "Pasted with rich formatting preserved."
+                                        }
+                                        snackbarHostState.showSnackbar(msg)
+                                    }
+                                } else {
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar(
+                                            if (isBn) "ক্লিপবোর্ডে কোনো লেখা পাওয়া যায়নি।" else "Clipboard is empty."
+                                        )
+                                    }
+                                }
+                            }
+                            plainText.isNotEmpty() -> {
+                                val (converted, didConvert) = BijoyToUnicodeConverter.autoConvertIfBijoy(plainText)
+                                applyEditorChange(editorState.insertBlockText(converted, ensureOwnLine = false), true)
+                                if (didConvert) {
+                                    scope.launch { snackbarHostState.showSnackbar(strings.bijoyConvertedToast) }
+                                }
+                            }
+                            else -> {
+                                scope.launch {
+                                    snackbarHostState.showSnackbar(
+                                        if (isBn) "ক্লিপবোর্ডে কোনো লেখা পাওয়া যায়নি।" else "Clipboard is empty."
+                                    )
+                                }
+                            }
+                        }
+                    },
                     onInsertTimestamp = {
                         val stamp = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date())
                         applyEditorChange(editorState.insertBlockText(stamp, ensureOwnLine = false), true)

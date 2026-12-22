@@ -12,7 +12,10 @@ import {
   toPlainPreview,
   renderRichBlocksHtml,
   richDocToEditorHtml,
-  editorElementToRichDoc
+  editorElementToRichDoc,
+  sanitizeWordHtml,
+  buildWordDocHtml,
+  buildPrintableNoteHtml
 } from "./richNote.js";
 import { autoConvertIfBijoy, convertBijoyToUnicode } from "./bijoy.js";
 
@@ -27,7 +30,7 @@ const state = {
   selectedCategoryId: null,
   categoryTab: "notes", // notes | files
   selectedTaskId: null,
-  taskFilter: "ALL", // ALL | NOT_STARTED | IN_PROGRESS | PENDING | COMPLETED
+  taskFilter: "ALL", // ALL | NOT_STARTED | IN_PROGRESS | PENDING | COMPLETED | OVERDUE | UPCOMING
   taskView: localStorage.getItem("ip_task_view") || "cards", // cards | grid | table
   categoryView: localStorage.getItem("ip_cat_view") || "grid", // grid | tiles | list
   headingOnlyContainers: new Set(
@@ -834,8 +837,10 @@ function renderNoteEditorScreen() {
   container.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap">
       <button id="ed-back" class="btn-secondary">${t("back")}</button>
-      <div style="display:flex;gap:8px;align-items:center">
+      <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
         <span id="ed-status" class="muted-text" style="font-size:12px">${isBn ? "প্রস্তুত" : "Ready"}</span>
+        <button id="ed-export-pdf" type="button" class="btn-secondary btn-sm" title="${isBn ? "একাধিক পাতা PDF / প্রিন্ট" : "Multi-page PDF / Print"}">🖨️ PDF</button>
+        <button id="ed-export-word" type="button" class="btn-secondary btn-sm" title="${isBn ? "Word ডকুমেন্ট ডাউনলোড" : "Export Word (.doc)"}">📝 Word</button>
         <button id="ed-save" class="btn-primary">${t("saveNow")}</button>
       </div>
     </div>
@@ -885,6 +890,7 @@ function renderNoteEditorScreen() {
           <span class="tool-sep"></span>
           <button type="button" class="tool-btn" data-act="table" title="Insert Table">📊</button>
           <button type="button" class="tool-btn" data-act="divider" title="Insert Divider">─</button>
+          <button type="button" class="tool-btn" data-act="page-break" title="${isBn ? "পাতা বিরতি (Page Break)" : "Insert Page Break"}">📄+</button>
           <button type="button" class="tool-btn" data-act="link" title="Insert Link">🔗</button>
           <button type="button" class="tool-btn" data-act="timestamp" title="Insert Date & Time">🕒</button>
           <button type="button" class="tool-btn" data-act="find" title="Find & Replace">🔎</button>
@@ -1107,7 +1113,31 @@ function renderNoteEditorScreen() {
   titleEl.addEventListener("input", markDirty);
 
   bodyEl.addEventListener("paste", (e) => {
+    const html = e.clipboardData?.getData("text/html") || "";
     const text = e.clipboardData?.getData("text/plain") || "";
+    const isRich = Boolean(
+      html && /<(b|strong|i|em|u|s|strike|del|h[1-6]|table|ul|ol|li|blockquote|sup|sub|mark|a\s|hr)|style=|page-break|mso-|SutonnyMJ/i.test(html)
+    );
+    if (isRich) {
+      e.preventDefault();
+      const { html: cleanHtml, convertedBijoy } = sanitizeWordHtml(html, (txt, inSutonny) => {
+        if (inSutonny) {
+          const conv = convertBijoyToUnicode(txt);
+          return { text: conv, converted: conv !== txt };
+        }
+        return autoConvertIfBijoy(txt);
+      });
+      if (cleanHtml) {
+        document.execCommand("insertHTML", false, cleanHtml);
+        markDirty();
+        showToast(
+          convertedBijoy
+            ? (isBn ? "ফরম্যাটিং সহ পেস্ট হয়েছে এবং বিজয়→ইউনিকোড হয়েছে।" : "Pasted with Word formatting & converted Bijoy text.")
+            : (isBn ? "ওয়ার্ড ফরম্যাটিং সহ লেখা পেস্ট হয়েছে।" : "Pasted with rich formatting preserved.")
+        );
+        return;
+      }
+    }
     const { text: converted, converted: changed } = autoConvertIfBijoy(text);
     if (changed) {
       e.preventDefault();
@@ -1244,6 +1274,14 @@ function renderNoteEditorScreen() {
         case "divider":
           document.execCommand("insertHTML", false, `<hr class="rich-divider" /><p><br></p>`);
           break;
+        case "page-break":
+          document.execCommand(
+            "insertHTML",
+            false,
+            `<div class="wysiwyg-page-break" contenteditable="false" data-page-break="true"><span>— পাতা বিরতি / Page Break —</span></div><p><br></p>`
+          );
+          showToast(isBn ? "নতুন পাতা বিরতি (Page Break) যুক্ত হয়েছে।" : "Page break inserted.");
+          break;
         case "timestamp": {
           const stamp = new Date().toLocaleString(isBn ? "bn-BD" : "en-US", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
           document.execCommand("insertText", false, stamp + " ");
@@ -1283,11 +1321,63 @@ function renderNoteEditorScreen() {
     };
   });
 
+  $("ed-export-pdf").onclick = () => {
+    const doc = editorElementToRichDoc(bodyEl, state.editorFontFamily, state.editorFontSizeScale);
+    printNoteAsPdf(titleEl.value.trim() || "Note", JSON.stringify(doc));
+  };
+  $("ed-export-word").onclick = () => {
+    const doc = editorElementToRichDoc(bodyEl, state.editorFontFamily, state.editorFontSizeScale);
+    exportNoteAsWordDoc(titleEl.value.trim() || "Note", JSON.stringify(doc));
+  };
   $("ed-back").onclick = () => {
     state.editorContext = null;
     render();
   };
   $("ed-save").onclick = () => saveCurrentEditorNote(true);
+}
+
+function exportNoteAsWordDoc(title, bodyJson) {
+  const safeBase = (title || "Note").replace(/[\\/:*?"<>|]+/g, "_").slice(0, 60) || "Note";
+  const html = buildWordDocHtml(title, bodyJson);
+  const blob = new Blob(["\ufeff", html], { type: "application/msword;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${safeBase}.doc`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+function printNoteAsPdf(title, bodyJson) {
+  const html = buildPrintableNoteHtml(title, bodyJson);
+  const win = window.open("", "_blank");
+  if (!win) {
+    showToast(lang() === "BN" ? "পপ-আপ ব্লক করা হয়েছে। অনুগ্রহ করে পপ-আপ অনুমতি দিন।" : "Pop-up blocked. Allow pop-ups to export PDF.");
+    return;
+  }
+  win.document.open();
+  win.document.write(html);
+  win.document.close();
+}
+
+function wireInlineSearch(inputId, listRoot, cardSelector, emptyElId) {
+  const input = $(inputId);
+  if (!input || !listRoot) return;
+  input.oninput = () => {
+    const q = input.value.trim().toLowerCase();
+    const cards = listRoot.querySelectorAll(cardSelector);
+    let visible = 0;
+    cards.forEach((card) => {
+      const hay = (card.dataset.searchText || card.textContent || "").toLowerCase();
+      const match = !q || hay.includes(q);
+      card.classList.toggle("hidden", !match);
+      if (match) visible++;
+    });
+    const emptyEl = emptyElId ? $(emptyElId) : null;
+    if (emptyEl) emptyEl.classList.toggle("hidden", visible > 0 || !q);
+  };
 }
 
 async function saveCurrentEditorNote(closeAfter = true) {
@@ -1424,8 +1514,8 @@ function renderHome(container, query, data) {
       <div class="card stat-card" data-filter="IN_PROGRESS"><span class="stat-icon">🔄</span><div class="stat-num">${inProg}</div><div class="stat-label">${t("inProgress")}</div></div>
       <div class="card stat-card" data-filter="COMPLETED"><span class="stat-icon">✅</span><div class="stat-num" style="color:var(--success)">${completed}</div><div class="stat-label">${t("completed")}</div></div>
       <div class="card stat-card" data-filter="PENDING"><span class="stat-icon">⏸️</span><div class="stat-num" style="color:var(--warning)">${pending}</div><div class="stat-label">${t("pending")}</div></div>
-      <div class="card stat-card" data-filter="ALL"><span class="stat-icon">⚠️</span><div class="stat-num" style="color:var(--danger)">${overdue}</div><div class="stat-label">${t("overdue")}</div></div>
-      <div class="card stat-card" data-filter="ALL"><span class="stat-icon">📅</span><div class="stat-num" style="color:#6b3fa0">${upcoming}</div><div class="stat-label">${t("upcoming")}</div></div>
+      <div class="card stat-card" data-filter="OVERDUE"><span class="stat-icon">⚠️</span><div class="stat-num" style="color:var(--danger)">${overdue}</div><div class="stat-label">${t("overdue")}</div></div>
+      <div class="card stat-card" data-filter="UPCOMING"><span class="stat-icon">📅</span><div class="stat-num" style="color:#6b3fa0">${upcoming}</div><div class="stat-label">${t("upcoming")}</div></div>
     </div>
 
     <div class="section-head"><h3>${t("recentActivities")}</h3></div>
@@ -1498,24 +1588,28 @@ function renderKnowledge(container, query, data) {
       </div>
 
       ${state.categoryTab === "notes" ? `
-        <div style="margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <div style="margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
           <div class="view-switcher" role="group" aria-label="Note display mode">
             <button id="cat-mode-full" class="chip-btn ${!headingOnly ? "active" : ""}">${t("fullNote")}</button>
             <button id="cat-mode-heading" class="chip-btn ${headingOnly ? "active" : ""}">${t("headingOnly")}</button>
           </div>
           <button id="cat-add-note" class="btn-primary">${t("newNote")}</button>
         </div>
-        <div class="list-stack">
+        ${catNotes.length ? `<input id="cat-notes-search" type="search" class="inline-search-input" placeholder="${lang() === "BN" ? "নোটের শিরোনাম বা লেখা দিয়ে খুঁজুন..." : "Search notes by title or content..."}" />` : ""}
+        <div id="cat-notes-list" class="list-stack">
           ${catNotes.length ? catNotes.map((n) => {
             const expanded = !headingOnly || state.expandedNoteIds.has(n.id);
+            const hay = esc(`${n.title || ""} ${n.plainTextPreview || ""}`);
             return `
-            <div class="card">
+            <div class="card searchable-note-card" data-search-text="${hay}">
               <div class="${headingOnly ? "note-card-header-clickable" : ""}" data-toggle-note="${esc(n.id)}" style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;${expanded ? "margin-bottom:8px" : ""}">
                 <div>
                   <div style="font-weight:800;font-size:16px">${headingOnly ? (expanded ? "▾ " : "▸ ") : ""}${esc(n.title)}</div>
                   <div class="muted-text" style="font-size:12px">${formatRelative(n.updatedAt)}</div>
                 </div>
-                <div style="display:flex;gap:6px">
+                <div style="display:flex;gap:6px;flex-wrap:wrap">
+                  <button class="btn-secondary btn-sm note-pdf-btn" data-id="${esc(n.id)}" title="PDF / Print">🖨️</button>
+                  <button class="btn-secondary btn-sm note-word-btn" data-id="${esc(n.id)}" title="Word (.doc)">📝</button>
                   <button class="btn-secondary btn-sm note-edit-btn" data-id="${esc(n.id)}">${t("edit")}</button>
                   <button class="btn-danger btn-sm note-del-btn" data-id="${esc(n.id)}">${t("del")}</button>
                 </div>
@@ -1525,6 +1619,7 @@ function renderKnowledge(container, query, data) {
           `;
           }).join("") : `<div class="card muted-text">${t("noNotes")}</div>`}
         </div>
+        <div id="cat-notes-no-match" class="card muted-text hidden">${lang() === "BN" ? "খুঁজে কোনো নোট পাওয়া যায়নি।" : "No matching notes found."}</div>
       ` : `
         <div id="pc-dropzone" class="dropzone">
           <div style="font-weight:600;margin-bottom:8px">ফাইল ড্র্যাগ করে ছাড়ুন অথবা ব্রাউজ করুন (সরাসরি Google Drive-এ আপলোড হবে)</div>
@@ -1533,9 +1628,10 @@ function renderKnowledge(container, query, data) {
             <label class="btn-secondary" style="cursor:pointer">ফোল্ডার আপলোড <input id="pc-folder-input" type="file" webkitdirectory multiple hidden /></label>
           </div>
         </div>
-        <div class="list-stack">
+        ${catFiles.length ? `<input id="cat-files-search" type="search" class="inline-search-input" placeholder="${lang() === "BN" ? "ফাইলের নাম বা ধরন দিয়ে খুঁজুন..." : "Search files by name or type..."}" />` : ""}
+        <div id="cat-files-list" class="list-stack">
           ${catFiles.length ? catFiles.map((f) => `
-            <div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+            <div class="card searchable-file-card" data-search-text="${esc(`${f.displayName || ""} ${f.originalFilename || ""} ${f.extension || ""}`)}" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
               <div>
                 <div style="font-weight:700">📎 ${esc(f.displayName)}</div>
                 <div class="muted-text" style="font-size:12px">${formatBytes(f.sizeBytes)} • ${esc((f.extension || "FILE").toUpperCase())} • ☁️ Cloud</div>
@@ -1547,6 +1643,7 @@ function renderKnowledge(container, query, data) {
             </div>
           `).join("") : `<div class="card muted-text">${t("noFiles")}</div>`}
         </div>
+        <div id="cat-files-no-match" class="card muted-text hidden">${lang() === "BN" ? "খুঁজে কোনো ফাইল পাওয়া যায়নি।" : "No matching files found."}</div>
       `}
     `;
 
@@ -1574,6 +1671,18 @@ function renderKnowledge(container, query, data) {
           render();
         };
       });
+      container.querySelectorAll(".note-pdf-btn").forEach((b) => {
+        b.onclick = () => {
+          const n = catNotes.find((x) => x.id === b.dataset.id);
+          if (n) printNoteAsPdf(n.title, n.bodyJson);
+        };
+      });
+      container.querySelectorAll(".note-word-btn").forEach((b) => {
+        b.onclick = () => {
+          const n = catNotes.find((x) => x.id === b.dataset.id);
+          if (n) exportNoteAsWordDoc(n.title, n.bodyJson);
+        };
+      });
       container.querySelectorAll(".note-edit-btn").forEach((b) => {
         b.onclick = () => openNoteEditor("CATEGORY", cat.id, b.dataset.id);
       });
@@ -1587,6 +1696,7 @@ function renderKnowledge(container, query, data) {
           }
         };
       });
+      wireInlineSearch("cat-notes-search", $("cat-notes-list"), ".searchable-note-card", "cat-notes-no-match");
       attachNoteCheckboxHandlers(container);
     } else {
       $("pc-file-input").onchange = (e) => handlePcUpload(e.target.files, "CATEGORY", cat.id, cat.number, cat.name);
@@ -1605,6 +1715,7 @@ function renderKnowledge(container, query, data) {
           }
         };
       });
+      wireInlineSearch("cat-files-search", $("cat-files-list"), ".searchable-file-card", "cat-files-no-match");
     }
     return;
   }
@@ -1711,17 +1822,20 @@ function renderTasks(container, query, data) {
           <button id="t-add-note" class="btn-primary btn-sm">${t("newNote")}</button>
         </div>
       </div>
-      <div class="list-stack" style="margin-bottom:16px">
+      ${taskNotes.length ? `<input id="task-notes-search" type="search" class="inline-search-input" placeholder="${lang() === "BN" ? "নোটের শিরোনাম বা লেখা দিয়ে খুঁজুন..." : "Search task notes..."}" />` : ""}
+      <div id="task-notes-list" class="list-stack" style="margin-bottom:16px">
         ${taskNotes.length ? taskNotes.map((n) => {
           const expanded = !headingOnly || state.expandedNoteIds.has(n.id);
           return `
-          <div class="card">
+          <div class="card searchable-note-card" data-search-text="${esc(`${n.title || ""} ${n.plainTextPreview || ""}`)}">
             <div class="${headingOnly ? "note-card-header-clickable" : ""}" data-toggle-note="${esc(n.id)}" style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;${expanded ? "margin-bottom:6px" : ""}">
               <div>
                 <div style="font-weight:700">${headingOnly ? (expanded ? "▾ " : "▸ ") : ""}${esc(n.title)}</div>
                 <div class="muted-text" style="font-size:12px">${formatRelative(n.updatedAt)}</div>
               </div>
-              <div style="display:flex;gap:6px">
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                <button class="btn-secondary btn-sm t-note-pdf" data-id="${esc(n.id)}" title="PDF / Print">🖨️</button>
+                <button class="btn-secondary btn-sm t-note-word" data-id="${esc(n.id)}" title="Word (.doc)">📝</button>
                 <button class="btn-secondary btn-sm t-note-edit" data-id="${esc(n.id)}">${t("edit")}</button>
                 <button class="btn-danger btn-sm t-note-del" data-id="${esc(n.id)}">${t("del")}</button>
               </div>
@@ -1731,14 +1845,16 @@ function renderTasks(container, query, data) {
         `;
         }).join("") : `<div class="card muted-text">${t("noNotes")}</div>`}
       </div>
+      <div id="task-notes-no-match" class="card muted-text hidden" style="margin-bottom:12px">${lang() === "BN" ? "খুঁজে কোনো নোট পাওয়া যায়নি।" : "No matching notes found."}</div>
 
       <div class="section-head">
         <h3>${t("files")} (${taskFiles.length})</h3>
         <label class="btn-primary btn-sm" style="cursor:pointer">${t("addFile")} <input id="t-file-input" type="file" multiple hidden /></label>
       </div>
-      <div class="list-stack">
+      ${taskFiles.length ? `<input id="task-files-search" type="search" class="inline-search-input" placeholder="${lang() === "BN" ? "ফাইলের নাম বা ধরন দিয়ে খুঁজুন..." : "Search task files..."}" />` : ""}
+      <div id="task-files-list" class="list-stack">
         ${taskFiles.length ? taskFiles.map((f) => `
-          <div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <div class="card searchable-file-card" data-search-text="${esc(`${f.displayName || ""} ${f.originalFilename || ""} ${f.extension || ""}`)}" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
             <div>
               <div style="font-weight:700">📎 ${esc(f.displayName)}</div>
               <div class="muted-text" style="font-size:12px">${formatBytes(f.sizeBytes)} • ☁️ Cloud</div>
@@ -1750,6 +1866,7 @@ function renderTasks(container, query, data) {
           </div>
         `).join("") : `<div class="card muted-text">${t("noFiles")}</div>`}
       </div>
+      <div id="task-files-no-match" class="card muted-text hidden">${lang() === "BN" ? "খুঁজে কোনো ফাইল পাওয়া যায়নি।" : "No matching files found."}</div>
     `;
 
     $("back-tasks").onclick = () => { state.selectedTaskId = null; render(); };
@@ -1779,6 +1896,18 @@ function renderTasks(container, query, data) {
       };
     });
     $("t-add-note").onclick = () => openNoteEditor("TASK", task.id, null);
+    container.querySelectorAll(".t-note-pdf").forEach((b) => {
+      b.onclick = () => {
+        const n = taskNotes.find((x) => x.id === b.dataset.id);
+        if (n) printNoteAsPdf(n.title, n.bodyJson);
+      };
+    });
+    container.querySelectorAll(".t-note-word").forEach((b) => {
+      b.onclick = () => {
+        const n = taskNotes.find((x) => x.id === b.dataset.id);
+        if (n) exportNoteAsWordDoc(n.title, n.bodyJson);
+      };
+    });
     container.querySelectorAll(".t-note-edit").forEach((b) => (b.onclick = () => openNoteEditor("TASK", task.id, b.dataset.id)));
     container.querySelectorAll(".t-note-del").forEach((b) => {
       b.onclick = async () => {
@@ -1786,6 +1915,7 @@ function renderTasks(container, query, data) {
         if (n && confirm("নোটটি মুছবেন?")) { softDeleteRecord(n); render(); await pushSnapshotToDrive(); }
       };
     });
+    wireInlineSearch("task-notes-search", $("task-notes-list"), ".searchable-note-card", "task-notes-no-match");
     attachNoteCheckboxHandlers(container);
     $("t-file-input").onchange = (e) => handlePcUpload(e.target.files, "TASK", task.id, 0, task.title);
     container.querySelectorAll(".dl-btn").forEach((b) => (b.onclick = () => drive.downloadBlobToBrowser(b.dataset.id, b.dataset.name)));
@@ -1795,6 +1925,7 @@ function renderTasks(container, query, data) {
         if (f && confirm("ফাইলটি মুছবেন?")) { softDeleteRecord(f); render(); await pushSnapshotToDrive(); }
       };
     });
+    wireInlineSearch("task-files-search", $("task-files-list"), ".searchable-file-card", "task-files-no-match");
     return;
   }
 
@@ -1803,19 +1934,26 @@ function renderTasks(container, query, data) {
   const inProg = tasks.filter((x) => x.status === "IN_PROGRESS").length;
   const pending = tasks.filter((x) => x.status === "PENDING").length;
   const completed = tasks.filter((x) => x.status === "COMPLETED").length;
-  const overdue = tasks.filter((x) => x.deadline && x.deadline < now && x.status !== "COMPLETED").length;
+  const isTaskOverdue = (x) => Boolean(x.deadline && x.deadline < now && x.status !== "COMPLETED");
+  const isTaskUpcoming = (x) => Boolean(x.deadline && x.deadline >= now && x.deadline <= now + 7 * 86400000 && x.status !== "COMPLETED");
+  const overdue = tasks.filter(isTaskOverdue).length;
 
   const filtered = tasks
-    .filter((x) => state.taskFilter === "ALL" || x.status === state.taskFilter)
+    .filter((x) => {
+      if (state.taskFilter === "ALL") return true;
+      if (state.taskFilter === "OVERDUE") return isTaskOverdue(x);
+      if (state.taskFilter === "UPCOMING") return isTaskUpcoming(x);
+      return x.status === state.taskFilter;
+    })
     .filter((x) => !query || x.title.toLowerCase().includes(query) || (x.description || "").toLowerCase().includes(query));
 
   container.innerHTML = `
     <div class="card" style="display:flex;justify-content:space-around;text-align:center;margin-bottom:14px;flex-wrap:wrap;gap:8px">
-      <div><strong>${tasks.length}</strong><div class="muted-text" style="font-size:12px">${t("total")}</div></div>
-      <div><strong style="color:var(--primary)">${inProg}</strong><div class="muted-text" style="font-size:12px">${t("inProgress")}</div></div>
-      <div><strong style="color:var(--warning)">${pending}</strong><div class="muted-text" style="font-size:12px">${t("pending")}</div></div>
-      <div><strong style="color:var(--success)">${completed}</strong><div class="muted-text" style="font-size:12px">${t("completed")}</div></div>
-      <div><strong style="color:var(--danger)">${overdue}</strong><div class="muted-text" style="font-size:12px">${t("overdue")}</div></div>
+      <button type="button" class="task-stat-btn ${state.taskFilter === "ALL" ? "active" : ""}" data-k="ALL"><strong>${tasks.length}</strong><div class="muted-text" style="font-size:12px">${t("total")}</div></button>
+      <button type="button" class="task-stat-btn ${state.taskFilter === "IN_PROGRESS" ? "active" : ""}" data-k="IN_PROGRESS"><strong style="color:var(--primary)">${inProg}</strong><div class="muted-text" style="font-size:12px">${t("inProgress")}</div></button>
+      <button type="button" class="task-stat-btn ${state.taskFilter === "PENDING" ? "active" : ""}" data-k="PENDING"><strong style="color:var(--warning)">${pending}</strong><div class="muted-text" style="font-size:12px">${t("pending")}</div></button>
+      <button type="button" class="task-stat-btn ${state.taskFilter === "COMPLETED" ? "active" : ""}" data-k="COMPLETED"><strong style="color:var(--success)">${completed}</strong><div class="muted-text" style="font-size:12px">${t("completed")}</div></button>
+      <button type="button" class="task-stat-btn ${state.taskFilter === "OVERDUE" ? "active" : ""}" data-k="OVERDUE"><strong style="color:var(--danger)">${overdue}</strong><div class="muted-text" style="font-size:12px">${t("overdue")}</div></button>
     </div>
 
     <div class="section-head" style="margin-top:0;flex-wrap:wrap;gap:8px">
@@ -1833,7 +1971,9 @@ function renderTasks(container, query, data) {
         ["NOT_STARTED", t("notStarted")],
         ["IN_PROGRESS", t("inProgress")],
         ["PENDING", t("pending")],
-        ["COMPLETED", t("completed")]
+        ["COMPLETED", t("completed")],
+        ["OVERDUE", t("overdue")],
+        ["UPCOMING", t("upcoming")]
       ].map(([k, lbl]) => `<button class="chip-btn t-filter-chip ${state.taskFilter === k ? "active" : ""}" data-k="${k}">${lbl}</button>`).join("")}
     </div>
 
@@ -1882,7 +2022,7 @@ function renderTasks(container, query, data) {
   $("t-view-cards").onclick = () => { state.taskView = "cards"; localStorage.setItem("ip_task_view", "cards"); render(); };
   $("t-view-grid").onclick = () => { state.taskView = "grid"; localStorage.setItem("ip_task_view", "grid"); render(); };
   $("t-view-table").onclick = () => { state.taskView = "table"; localStorage.setItem("ip_task_view", "table"); render(); };
-  container.querySelectorAll(".t-filter-chip").forEach((c) => {
+  container.querySelectorAll(".t-filter-chip, .task-stat-btn").forEach((c) => {
     c.onclick = () => { state.taskFilter = c.dataset.k; render(); };
   });
   container.querySelectorAll(".task-row").forEach((row) => {

@@ -63,7 +63,8 @@ fun FileVaultSection(
     onOpenExternalFile: ((VaultFileEntity) -> Unit)? = null
 ) {
     val context = LocalContext.current
-    var showSearch by remember { mutableStateOf(false) }
+    val isBn = strings.navHome == "হোম"
+    var showSearch by remember { mutableStateOf(true) }
     var searchQuery by remember { mutableStateOf("") }
     var multiSelectMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -214,11 +215,19 @@ fun FileVaultSection(
             }
         }
 
-        if (showSearch) {
+        if (showSearch && (files.isNotEmpty() || searchQuery.isNotBlank())) {
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("Search filename or extension...") },
+                placeholder = { Text(if (isBn) "ফাইলের নাম বা টাইপ খুঁজুন..." else "Search filename or extension...") },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(Icons.Filled.Close, contentDescription = "Clear search")
+                        }
+                    }
+                },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
                 colors = OutlinedTextFieldDefaults.colors(
@@ -228,6 +237,7 @@ fun FileVaultSection(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 10.dp)
+                    .testTag("file_vault_search_input")
             )
         }
 

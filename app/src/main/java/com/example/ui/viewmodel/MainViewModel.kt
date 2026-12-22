@@ -122,12 +122,23 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
     private val _activeMediaViewer = MutableStateFlow<MediaViewerTarget?>(null)
     val activeMediaViewer: StateFlow<MediaViewerTarget?> = _activeMediaViewer.asStateFlow()
 
+    private val _pendingTaskFilter = MutableStateFlow<String?>(null)
+    val pendingTaskFilter: StateFlow<String?> = _pendingTaskFilter.asStateFlow()
+
     companion object {
         const val INBOX_CATEGORY_ID = "inbox-quick-saved"
     }
 
     fun emitMessage(msg: String) {
         _toastMessage.tryEmit(msg)
+    }
+
+    fun requestTaskFilter(filter: String) {
+        _pendingTaskFilter.value = filter
+    }
+
+    fun consumePendingTaskFilter() {
+        _pendingTaskFilter.value = null
     }
 
     fun dismissIncomingShare() {

@@ -51,6 +51,7 @@ fun DashboardScreen(
     notifications: List<AppNotificationEntity>,
     onOpenKnowledgeBase: () -> Unit,
     onOpenTasks: () -> Unit,
+    onOpenTasksWithFilter: (String) -> Unit = { onOpenTasks() },
     onOpenCategory: (String) -> Unit,
     onOpenTask: (String) -> Unit,
     onMarkNotificationRead: (String) -> Unit,
@@ -369,14 +370,26 @@ fun DashboardScreen(
                 Spacer(Modifier.height(10.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                        SummaryStatCard(strings.total, totalTasks, Icons.Filled.FormatListBulleted, MaterialTheme.colorScheme.primary, Modifier.weight(1f))
-                        SummaryStatCard(strings.inProgress, inProgressCount, Icons.Filled.Schedule, StatusInProgress, Modifier.weight(1f))
-                        SummaryStatCard(strings.completed, completedCount, Icons.Filled.CheckCircleOutline, StatusCompleted, Modifier.weight(1f))
+                        SummaryStatCard(strings.total, totalTasks, Icons.Filled.FormatListBulleted, MaterialTheme.colorScheme.primary, Modifier.weight(1f).testTag("stat_card_all")) {
+                            onOpenTasksWithFilter("ALL")
+                        }
+                        SummaryStatCard(strings.inProgress, inProgressCount, Icons.Filled.Schedule, StatusInProgress, Modifier.weight(1f).testTag("stat_card_in_progress")) {
+                            onOpenTasksWithFilter("IN_PROGRESS")
+                        }
+                        SummaryStatCard(strings.completed, completedCount, Icons.Filled.CheckCircleOutline, StatusCompleted, Modifier.weight(1f).testTag("stat_card_completed")) {
+                            onOpenTasksWithFilter("COMPLETED")
+                        }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                        SummaryStatCard(strings.pending, pendingCount, Icons.Filled.PauseCircleOutline, StatusPending, Modifier.weight(1f))
-                        SummaryStatCard(strings.overdue, overdueCount, Icons.Filled.WarningAmber, StatusOverdue, Modifier.weight(1f))
-                        SummaryStatCard(strings.upcomingDeadlines, upcomingCount, Icons.Filled.DateRange, Color(0xFF7C3AED), Modifier.weight(1f))
+                        SummaryStatCard(strings.pending, pendingCount, Icons.Filled.PauseCircleOutline, StatusPending, Modifier.weight(1f).testTag("stat_card_pending")) {
+                            onOpenTasksWithFilter("PENDING")
+                        }
+                        SummaryStatCard(strings.overdue, overdueCount, Icons.Filled.WarningAmber, StatusOverdue, Modifier.weight(1f).testTag("stat_card_overdue")) {
+                            onOpenTasksWithFilter("OVERDUE")
+                        }
+                        SummaryStatCard(strings.upcomingDeadlines, upcomingCount, Icons.Filled.DateRange, Color(0xFF7C3AED), Modifier.weight(1f).testTag("stat_card_upcoming")) {
+                            onOpenTasksWithFilter("UPCOMING")
+                        }
                     }
                 }
             }
@@ -602,13 +615,17 @@ fun SummaryStatCard(
     count: Int,
     icon: ImageVector,
     accentColor: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null
 ) {
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
-        modifier = modifier.height(92.dp)
+        modifier = modifier
+            .height(92.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
     ) {
         Box(
             modifier = Modifier

@@ -94,6 +94,7 @@ object RichNoteParser {
             val trimmedStart = line.trimStart()
             val trimmed = line.trim()
             when {
+                trimmed == "===PAGEBREAK===" || trimmed.equals("[PAGEBREAK]", ignoreCase = true) -> blocks.add(RichNoteBlock("PAGE_BREAK"))
                 trimmed == "---" || trimmed == "***" -> blocks.add(RichNoteBlock("DIVIDER"))
                 trimmedStart.startsWith("### ") -> blocks.add(RichNoteBlock("H3", trimmedStart.removePrefix("### "), align = align, indentLevel = indent))
                 trimmedStart.startsWith("## ") -> blocks.add(RichNoteBlock("H2", trimmedStart.removePrefix("## "), align = align, indentLevel = indent))
@@ -142,6 +143,7 @@ object RichNoteParser {
                 if (b.indentLevel > 0) append("{indent:${b.indentLevel.coerceIn(0, 3)}} ")
             }
             when (b.type) {
+                "PAGE_BREAK" -> { numberCounter = 0; "===PAGEBREAK===" }
                 "DIVIDER" -> { numberCounter = 0; "---" }
                 "H1" -> { numberCounter = 0; "${prefix}# ${b.text}" }
                 "H2" -> { numberCounter = 0; "${prefix}## ${b.text}" }
@@ -165,6 +167,7 @@ object RichNoteParser {
         val colorOpenRegex = Regex("\\{\\{color:#[0-9A-Fa-f]{6,8}\\}\\}")
         return doc.blocks.joinToString(" ") { b ->
             when (b.type) {
+                "PAGE_BREAK" -> ""
                 "DIVIDER" -> "—"
                 "TABLE" -> b.rows.flatten().joinToString(" ")
                 "IMAGE" -> "[Image] ${b.text}"
@@ -223,6 +226,31 @@ fun RichNoteInlineRenderer(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                         color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
                     )
+                }
+                "PAGE_BREAK" -> {
+                    numIndex = 0
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                        ) {
+                            Text(
+                                text = "পাতা বিরতি / Page Break",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                            )
+                        }
+                        HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+                    }
                 }
                 "H1" -> {
                     numIndex = 0

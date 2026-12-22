@@ -55,7 +55,7 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-private enum class TaskFilter { ALL, NOT_STARTED, IN_PROGRESS, PENDING, COMPLETED, OVERDUE }
+private enum class TaskFilter { ALL, NOT_STARTED, IN_PROGRESS, PENDING, COMPLETED, OVERDUE, UPCOMING }
 
 @Composable
 fun TaskListScreen(
@@ -63,6 +63,8 @@ fun TaskListScreen(
     tasks: List<TaskEntity>,
     categories: List<CategoryEntity>,
     viewMode: TaskViewMode,
+    requestedFilter: String? = null,
+    onFilterConsumed: () -> Unit = {},
     onToggleViewMode: (TaskViewMode) -> Unit,
     onOpenTask: (String) -> Unit,
     onSaveTask: (
@@ -78,16 +80,26 @@ fun TaskListScreen(
     ) -> Unit
 ) {
     var activeFilter by remember { mutableStateOf(TaskFilter.ALL) }
+    LaunchedEffect(requestedFilter) {
+        if (!requestedFilter.isNullOrBlank()) {
+            activeFilter = runCatching { TaskFilter.valueOf(requestedFilter) }.getOrDefault(TaskFilter.ALL)
+            onFilterConsumed()
+        }
+    }
     var showCreateDialog by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
     var showViewMenu by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
 
     val now = remember { System.currentTimeMillis() }
+    val sevenDaysMs = remember { java.util.concurrent.TimeUnit.DAYS.toMillis(7) }
     val categoryMap = remember(categories) { categories.associateBy { it.id } }
 
     fun isOverdue(t: TaskEntity): Boolean =
         t.deadline != null && t.deadline < now && t.status != TaskStatus.COMPLETED.name
+
+    fun isUpcoming(t: TaskEntity): Boolean =
+        t.deadline != null && t.deadline >= now && t.deadline <= now + sevenDaysMs && t.status != TaskStatus.COMPLETED.name
 
     val totalCount = tasks.size
     val inProgressCount = tasks.count { it.status == TaskStatus.IN_PROGRESS.name }
@@ -103,6 +115,7 @@ fun TaskListScreen(
             TaskFilter.PENDING -> tasks.filter { it.status == TaskStatus.PENDING.name }
             TaskFilter.COMPLETED -> tasks.filter { it.status == TaskStatus.COMPLETED.name }
             TaskFilter.OVERDUE -> tasks.filter { isOverdue(it) }
+            TaskFilter.UPCOMING -> tasks.filter { isUpcoming(it) }
         }
         val q = searchQuery.trim()
         if (q.isBlank()) byStatus
@@ -241,11 +254,11 @@ fun TaskListScreen(
                         .padding(vertical = 12.dp, horizontal = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TaskOverviewMetric(strings.total, totalCount, MaterialTheme.colorScheme.onSurface, Modifier.weight(1f))
-                    TaskOverviewMetric(strings.inProgress, inProgressCount, StatusInProgress, Modifier.weight(1f))
-                    TaskOverviewMetric(strings.pending, pendingCount, StatusPending, Modifier.weight(1f))
-                    TaskOverviewMetric(strings.completed, completedCount, StatusCompleted, Modifier.weight(1f))
-                    TaskOverviewMetric(strings.overdue, overdueCount, StatusOverdue, Modifier.weight(1f))
+                    TaskOverviewMetric(strings.total, totalCount, MaterialTheme.colorScheme.onSurface, Modifier.weight(1f)) { activeFilter = TaskFilter.ALL }
+                    TaskOverviewMetric(strings.inProgress, inProgressCount, StatusInProgress, Modifier.weight(1f)) { activeFilter = TaskFilter.IN_PROGRESS }
+                    TaskOverviewMetric(strings.pending, pendingCount, StatusPending, Modifier.weight(1f)) { activeFilter = TaskFilter.PENDING }
+                    TaskOverviewMetric(strings.completed, completedCount, StatusCompleted, Modifier.weight(1f)) { activeFilter = TaskFilter.COMPLETED }
+                    TaskOverviewMetric(strings.overdue, overdueCount, StatusOverdue, Modifier.weight(1f)) { activeFilter = TaskFilter.OVERDUE }
                 }
             }
 
@@ -266,6 +279,7 @@ fun TaskListScreen(
                         TaskFilter.PENDING -> strings.pending
                         TaskFilter.COMPLETED -> strings.completed
                         TaskFilter.OVERDUE -> strings.overdue
+                        TaskFilter.UPCOMING -> strings.upcomingDeadlines
                     }
                     val selected = activeFilter == f
                     Surface(
@@ -428,10 +442,14 @@ private fun TaskOverviewMetric(
     label: String,
     count: Int,
     color: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null
 ) {
     Column(
-        modifier = modifier,
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
+            .padding(vertical = 4.dp, horizontal = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
@@ -1646,6 +1664,17 @@ fun TaskDetailsScreen(
                 }
             }
 
+            var taskNoteSearchQuery by remember(task.id) { mutableStateOf("") }
+            val isBn = strings.navHome == "হোম"
+            val filteredTaskNotes = remember(notes, taskNoteSearchQuery) {
+                val q = taskNoteSearchQuery.trim()
+                if (q.isBlank()) notes
+                else notes.filter {
+                    it.title.contains(q, ignoreCase = true) ||
+                        it.plainTextPreview.contains(q, ignoreCase = true)
+                }
+            }
+
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1654,16 +1683,42 @@ fun TaskDetailsScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 // Notes FIRST
+                if (notes.isNotEmpty()) {
+                    item(key = "task_notes_search_bar") {
+                        OutlinedTextField(
+                            value = taskNoteSearchQuery,
+                            onValueChange = { taskNoteSearchQuery = it },
+                            placeholder = { Text(if (isBn) "টাস্ক নোট খুঁজুন..." else "Search task notes...") },
+                            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                            trailingIcon = {
+                                if (taskNoteSearchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { taskNoteSearchQuery = "" }) {
+                                        Icon(Icons.Filled.Close, contentDescription = "Clear search")
+                                    }
+                                }
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = MaterialTheme.colorScheme.surface,
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surface
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("task_notes_search_input")
+                        )
+                    }
+                }
                 item {
                     NoteDisplayModeToggleBar(
                         strings = strings,
-                        noteCount = notes.size,
+                        noteCount = filteredTaskNotes.size,
                         headingOnlyMode = headingOnlyMode,
                         onToggleHeadingOnly = onToggleHeadingOnly,
                         testTagPrefix = "task_note_display"
                     )
                 }
-                if (notes.isEmpty()) {
+                if (filteredTaskNotes.isEmpty()) {
                     item {
                         Text(
                             text = strings.noResults,
@@ -1672,7 +1727,7 @@ fun TaskDetailsScreen(
                         )
                     }
                 } else {
-                    items(notes, key = { it.id }) { note ->
+                    items(filteredTaskNotes, key = { it.id }) { note ->
                         InlineNoteCard(
                             strings = strings,
                             note = note,

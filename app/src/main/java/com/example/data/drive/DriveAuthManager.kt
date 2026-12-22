@@ -81,6 +81,61 @@ class DriveAuthManager(
         }
     }
 
+    private val refreshMutex = kotlinx.coroutines.sync.Mutex()
+
+    /**
+     * Silently requests a fresh Drive OAuth access token via Google Play Services using the
+     * application context. Returns null (without clearing driveConsentGranted) if offline,
+     * Play Services needs interactive consent, or a transient error occurs.
+     */
+    suspend fun trySilentTokenRefresh(): String? {
+        if (!refreshMutex.tryLock()) {
+            refreshMutex.lock()
+            return try {
+                preferences.getAccessToken()
+            } finally {
+                refreshMutex.unlock()
+            }
+        }
+        return try {
+            val scopes = listOf(
+                Scope(SCOPE_DRIVE_FILE),
+                Scope(SCOPE_EMAIL),
+                Scope(SCOPE_PROFILE),
+                Scope(SCOPE_OPENID)
+            )
+            val request = AuthorizationRequest.builder()
+                .setRequestedScopes(scopes)
+                .build()
+            val freshToken = suspendCancellableCoroutine<String?> { cont ->
+                Identity.getAuthorizationClient(context)
+                    .authorize(request)
+                    .addOnSuccessListener { result ->
+                        if (!result.hasResolution() && !result.accessToken.isNullOrBlank()) {
+                            cont.resume(result.accessToken)
+                        } else {
+                            cont.resume(null)
+                        }
+                    }
+                    .addOnFailureListener {
+                        cont.resume(null)
+                    }
+            }
+            if (!freshToken.isNullOrBlank()) {
+                val (email, name) = fetchUserInfo(freshToken)
+                preferences.saveGoogleAccountAndToken(
+                    email = email,
+                    name = name,
+                    accessToken = freshToken,
+                    driveConsentGranted = true
+                )
+            }
+            freshToken
+        } finally {
+            refreshMutex.unlock()
+        }
+    }
+
     fun getAppSigningSha1(): String {
         return runCatching {
             val pm = context.packageManager

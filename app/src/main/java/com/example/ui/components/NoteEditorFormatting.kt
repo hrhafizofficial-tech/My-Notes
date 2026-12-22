@@ -24,6 +24,7 @@ enum class EditorLineKind {
     H3,
     QUOTE,
     DIVIDER,
+    PAGE_BREAK,
     BULLET,
     NUMBERED,
     CHECKBOX
@@ -211,6 +212,16 @@ data class RichEditorState(
                             bound.start,
                             bound.end
                         )
+                        EditorLineKind.PAGE_BREAK -> addStyle(
+                            SpanStyle(
+                                color = primaryColor,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = (12.5f * scale).sp,
+                                background = primaryColor.copy(alpha = 0.10f)
+                            ),
+                            bound.start,
+                            bound.end
+                        )
                         EditorLineKind.CHECKBOX -> if (meta.checked) {
                             addStyle(
                                 SpanStyle(color = mutedTextColor, textDecoration = TextDecoration.LineThrough),
@@ -385,6 +396,105 @@ data class RichEditorState(
             lines = updatedLines,
             selection = TextRange(cursorAfter),
             composition = null
+        ).normalized()
+    }
+
+    fun insertPageBreak(): RichEditorState {
+        val start = selection.min.coerceIn(0, text.length)
+        val end = selection.max.coerceIn(start, text.length)
+        val breakLabel = "── পাতা বিরতি / Page Break ──"
+        val prefix = if (start > 0 && text[start - 1] != '\n') "\n" else ""
+        val suffix = "\n"
+        val insertion = prefix + breakLabel + suffix
+        val next = replaceTextRange(start, end, insertion, applyActiveStyles = false)
+        val nextBounds = computeLineBounds(next.text)
+        val breakOffset = (start + prefix.length).coerceIn(0, next.text.length)
+        val breakLineIdx = findLineIndex(nextBounds, breakOffset)
+        val updatedLines = next.lines.mapIndexed { idx, meta ->
+            if (idx == breakLineIdx) EditorLineMeta(kind = EditorLineKind.PAGE_BREAK) else meta
+        }
+        val cursorAfter = (start + insertion.length).coerceIn(0, next.text.length)
+        return next.copy(
+            lines = updatedLines,
+            selection = TextRange(cursorAfter),
+            composition = null
+        ).normalized()
+    }
+
+    fun insertRichMarkupAtSelection(markup: String): RichEditorState {
+        if (markup.isBlank()) return this
+        val parsed = fromMarkup(markup, preserveCursorAtEnd = true)
+        if (parsed.text.isEmpty()) return this
+
+        val start = selection.min.coerceIn(0, text.length)
+        val end = selection.max.coerceIn(start, text.length)
+        val curBounds = computeLineBounds(text)
+        val firstLineIdx = findLineIndex(curBounds, start)
+        val lastLineIdx = findLineIndex(curBounds, end)
+
+        val beforeText = text.substring(0, start)
+        val afterText = text.substring(end)
+        val needsLeadingNewline = parsed.lines.size > 1 && beforeText.isNotEmpty() && !beforeText.endsWith('\n')
+        val leadPrefix = if (needsLeadingNewline) "\n" else ""
+        val needsTrailingNewline = parsed.lines.size > 1 && afterText.isNotEmpty() && !afterText.startsWith('\n')
+        val trailSuffix = if (needsTrailingNewline) "\n" else ""
+
+        val fullInserted = leadPrefix + parsed.text + trailSuffix
+        val newText = beforeText + fullInserted + afterText
+        val insertTextOffset = start + leadPrefix.length
+
+        // Shift existing spans around [start, end]
+        val delta = fullInserted.length - (end - start)
+        val shiftedExistingSpans = spans.mapNotNull { sp ->
+            when {
+                sp.end <= start -> sp
+                sp.start >= end -> sp.copy(start = sp.start + delta, end = sp.end + delta)
+                else -> {
+                    if (sp.start < start) sp.copy(end = start) else null
+                }
+            }
+        }
+        val shiftedInsertedSpans = parsed.spans.map { sp ->
+            sp.copy(start = sp.start + insertTextOffset, end = sp.end + insertTextOffset)
+        }
+
+        // Splice line metadata cleanly
+        val updatedLines = mutableListOf<EditorLineMeta>()
+        for (i in 0 until firstLineIdx) {
+            updatedLines.add(lines.getOrElse(i) { EditorLineMeta() })
+        }
+        val firstOrigMeta = lines.getOrElse(firstLineIdx) { EditorLineMeta() }
+        if (needsLeadingNewline) {
+            updatedLines.add(firstOrigMeta)
+            updatedLines.addAll(parsed.lines)
+        } else {
+            val firstParsed = parsed.lines.firstOrNull() ?: EditorLineMeta()
+            val mergedFirst = if (firstParsed.kind != EditorLineKind.PARAGRAPH || firstParsed.align != "LEFT" || firstParsed.indentLevel > 0) {
+                firstParsed
+            } else {
+                firstOrigMeta
+            }
+            updatedLines.add(mergedFirst)
+            if (parsed.lines.size > 1) {
+                updatedLines.addAll(parsed.lines.drop(1))
+            }
+        }
+        if (needsTrailingNewline) {
+            updatedLines.add(lines.getOrElse(lastLineIdx) { EditorLineMeta() })
+        }
+        for (i in (lastLineIdx + 1) until lines.size) {
+            updatedLines.add(lines[i])
+        }
+
+        val cursorAfter = (insertTextOffset + parsed.text.length).coerceIn(0, newText.length)
+        return RichEditorState(
+            text = newText,
+            selection = TextRange(cursorAfter),
+            composition = null,
+            lines = updatedLines,
+            spans = normalizeSpans(shiftedExistingSpans + shiftedInsertedSpans, newText.length),
+            activeTypingStyles = emptySet(),
+            activeTypingColorHex = null
         ).normalized()
     }
 
@@ -749,7 +859,8 @@ data class RichEditorState(
                     EditorLineKind.H1,
                     EditorLineKind.H2,
                     EditorLineKind.H3,
-                    EditorLineKind.DIVIDER -> {
+                    EditorLineKind.DIVIDER,
+                    EditorLineKind.PAGE_BREAK -> {
                         val atLineStart = editStart == firstOrigBound.start && firstOrigBound.start < firstOrigBound.end
                         if (atLineStart) {
                             updatedLines.add(EditorLineMeta(EditorLineKind.PARAGRAPH))
@@ -872,6 +983,10 @@ data class RichEditorState(
                 numberCounter = 0
                 return@mapIndexed "---"
             }
+            if (meta.kind == EditorLineKind.PAGE_BREAK) {
+                numberCounter = 0
+                return@mapIndexed "===PAGEBREAK==="
+            }
             val lineText = text.substring(bound.start, bound.end)
             val lineSpans = spans.mapNotNull { span ->
                 val s = maxOf(span.start, bound.start) - bound.start
@@ -895,6 +1010,7 @@ data class RichEditorState(
                     if (meta.checked) "${prefix}- [x] $serializedInline" else "${prefix}- [ ] $serializedInline"
                 }
                 EditorLineKind.DIVIDER -> { numberCounter = 0; "---" }
+                EditorLineKind.PAGE_BREAK -> { numberCounter = 0; "===PAGEBREAK===" }
                 EditorLineKind.PARAGRAPH -> { numberCounter = 0; "${prefix}$serializedInline" }
             }
         }.joinToString("\n")
@@ -934,6 +1050,8 @@ data class RichEditorState(
                 val trimmed = workingLine.trim()
 
                 val (meta, contentMarkup) = when {
+                    trimmed == "===PAGEBREAK===" || trimmed.equals("[PAGEBREAK]", ignoreCase = true) ->
+                        EditorLineMeta(EditorLineKind.PAGE_BREAK) to "── পাতা বিরতি / Page Break ──"
                     trimmed == "---" || trimmed == "***" ->
                         EditorLineMeta(EditorLineKind.DIVIDER) to "────────────────────"
                     trimmedStart.startsWith("### ") ->
@@ -958,7 +1076,7 @@ data class RichEditorState(
                 }
 
                 parsedLines.add(meta)
-                if (meta.kind == EditorLineKind.DIVIDER) {
+                if (meta.kind == EditorLineKind.DIVIDER || meta.kind == EditorLineKind.PAGE_BREAK) {
                     plainBuilder.append(contentMarkup)
                 } else {
                     val (plainLine, lineSpans) = parseInlineMarkup(contentMarkup)

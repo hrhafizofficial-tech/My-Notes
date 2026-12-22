@@ -403,7 +403,14 @@ private fun InvestigationProShell(
                             files = allFiles,
                             notifications = notifications,
                             onOpenKnowledgeBase = { navigateTopLevel(AppRoute.Knowledge) },
-                            onOpenTasks = { navigateTopLevel(AppRoute.Tasks) },
+                            onOpenTasks = {
+                                mainViewModel.requestTaskFilter("ALL")
+                                navigateTopLevel(AppRoute.Tasks)
+                            },
+                            onOpenTasksWithFilter = { filterKey ->
+                                mainViewModel.requestTaskFilter(filterKey)
+                                navigateTopLevel(AppRoute.Tasks)
+                            },
                             onOpenCategory = { catId -> navController.navigate(AppRoute.CategoryDetails(catId)) },
                             onOpenTask = { taskId -> navController.navigate(AppRoute.TaskDetails(taskId)) },
                             onMarkNotificationRead = { mainViewModel.markNotificationRead(it) },
@@ -533,11 +540,14 @@ private fun InvestigationProShell(
                     }
 
                     composable<AppRoute.Tasks> {
+                        val pendingFilter by mainViewModel.pendingTaskFilter.collectAsStateWithLifecycle()
                         TaskListScreen(
                             strings = strings,
                             tasks = tasks,
                             categories = categories,
                             viewMode = prefs.taskViewMode,
+                            requestedFilter = pendingFilter,
+                            onFilterConsumed = { mainViewModel.consumePendingTaskFilter() },
                             onToggleViewMode = { mainViewModel.updateTaskViewMode(it) },
                             onOpenTask = { taskId -> navController.navigate(AppRoute.TaskDetails(taskId)) },
                             onSaveTask = { ex, t, d, s, dl, c, st, rEn, rAt ->

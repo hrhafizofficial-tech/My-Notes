@@ -77,6 +77,7 @@ export function toPlainPreview(doc) {
   return (doc?.blocks || [])
     .map((b) => {
       if (b.type === "DIVIDER") return "—";
+      if (b.type === "PAGE_BREAK") return "";
       if (b.type === "TABLE") return (b.rows || []).flat().join(" ");
       if (b.type === "IMAGE") return `[Image] ${b.text || ""}`;
       return String(b.text || "")
@@ -156,6 +157,9 @@ export function renderRichBlocksHtml(bodyJson, noteId) {
         case "DIVIDER":
           num = 0;
           return `<hr class="rich-divider" />`;
+        case "PAGE_BREAK":
+          num = 0;
+          return `<div class="rich-page-break" data-page-break="true"><span>— পাতা বিরতি / Page Break —</span></div>`;
         case "H1":
           num = 0;
           return `<h2 class="rich-h1"${styleAttr}>${renderInlineMarkup(b.text)}</h2>`;
@@ -231,6 +235,8 @@ export function richDocToEditorHtml(doc) {
     }
     if (b.type === "DIVIDER") {
       parts.push(`<hr class="rich-divider" contenteditable="false" />`);
+    } else if (b.type === "PAGE_BREAK") {
+      parts.push(`<div class="wysiwyg-page-break" contenteditable="false" data-page-break="true"><span>— পাতা বিরতি / Page Break —</span></div>`);
     } else if (b.type === "H1") {
       parts.push(`<h1${styleAttr}${dataIndent}>${renderInlineMarkup(b.text) || "<br>"}</h1>`);
     } else if (b.type === "H2") {
@@ -377,6 +383,11 @@ export function editorElementToRichDoc(rootEl, fontFamily = "SANS", fontSizeScal
       return;
     }
 
+    if (el.classList?.contains("wysiwyg-page-break") || el.classList?.contains("rich-page-break") || el.getAttribute?.("data-page-break") === "true") {
+      blocks.push(makeBlock("PAGE_BREAK", "", el));
+      return;
+    }
+
     if (el.classList?.contains("wysiwyg-check")) {
       const cb = el.querySelector('input[type="checkbox"]');
       const span = el.querySelector(".wysiwyg-check-text") || el;
@@ -432,7 +443,10 @@ export function editorElementToRichDoc(rootEl, fontFamily = "SANS", fontSizeScal
     if (tag === "P" || tag === "DIV" || tag === "SECTION") {
       const hasBlockChildren = Array.from(el.children).some((c) => {
         const ct = c.tagName.toUpperCase();
-        return ["H1", "H2", "H3", "H4", "UL", "OL", "TABLE", "P", "DIV", "BLOCKQUOTE", "HR"].includes(ct) || c.classList?.contains("wysiwyg-check");
+        return ["H1", "H2", "H3", "H4", "UL", "OL", "TABLE", "P", "DIV", "BLOCKQUOTE", "HR"].includes(ct) ||
+          c.classList?.contains("wysiwyg-check") ||
+          c.classList?.contains("wysiwyg-page-break") ||
+          c.getAttribute?.("data-page-break") === "true";
       });
       if (hasBlockChildren) {
         for (const child of el.childNodes) walkBlock(child);
@@ -459,6 +473,307 @@ export function editorElementToRichDoc(rootEl, fontFamily = "SANS", fontSizeScal
     fontFamily: String(fontFamily || "SANS").toUpperCase(),
     fontSizeScale: Math.max(0.8, Math.min(1.5, Number(fontSizeScale || 1.0)))
   };
+}
+
+/**
+ * Sanitizes rich HTML pasted from Microsoft Word, Google Docs, LibreOffice, WPS, or browsers.
+ * Strips unsafe tags/attributes/Word XML comments while preserving formatting, tables, lists,
+ * alignment, indentation, colors, highlights, superscript/subscript, links, and page breaks.
+ * Optionally auto-converts SutonnyMJ / Bijoy text nodes to Unicode Bangla.
+ */
+export function sanitizeWordHtml(rawHtml, autoConvertBijoyFn = null) {
+  let convertedBijoy = false;
+  if (!rawHtml || typeof rawHtml !== "string") {
+    return { html: "", convertedBijoy };
+  }
+
+  let cleaned = rawHtml
+    .replace(/<!\[if[\s\S]*?<!\[endif\]>/gi, "")
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<(script|style|xml|head|meta|link|title|iframe|object|embed|form|o:p|v:[^>]+)[^>]*>[\s\S]*?<\/\1>/gi, "")
+    .replace(/<(meta|link|o:p|w:[^>]+|xml|!DOCTYPE)[^>]*\/?>/gi, "");
+
+  const bodyMatch = cleaned.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
+  if (bodyMatch) cleaned = bodyMatch[1];
+
+  if (typeof DOMParser === "undefined") {
+    return { html: cleaned, convertedBijoy };
+  }
+
+  const doc = new DOMParser().parseFromString(cleaned, "text/html");
+  const ALLOWED_TAGS = new Set([
+    "P", "DIV", "BR", "HR",
+    "H1", "H2", "H3", "H4", "H5", "H6",
+    "BLOCKQUOTE", "UL", "OL", "LI",
+    "B", "STRONG", "I", "EM", "U", "S", "STRIKE", "DEL",
+    "SUP", "SUB", "MARK", "CODE", "SPAN", "FONT", "A",
+    "TABLE", "THEAD", "TBODY", "TR", "TH", "TD"
+  ]);
+
+  function normalizeColor(val) {
+    if (!val) return null;
+    const s = String(val).trim();
+    if (/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(s)) return s;
+    const rgb = s.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+    if (rgb) return `rgb(${rgb[1]}, ${rgb[2]}, ${rgb[3]})`;
+    const named = s.toLowerCase();
+    if (["red","blue","green","purple","orange","gray","grey","navy","teal","maroon","brown","yellow","cyan","lime","pink"].includes(named)) return named;
+    return null;
+  }
+
+  function buildSafeStyle(el) {
+    const st = el.style || {};
+    const out = [];
+    const align = (st.textAlign || el.getAttribute("align") || "").toLowerCase();
+    if (["left", "center", "right", "justify"].includes(align)) {
+      out.push(`text-align:${align}`);
+    }
+    const rawMl = st.marginLeft || st.paddingLeft || "";
+    const mlMatch = rawMl.match(/([0-9.]+)(pt|px|em|in|cm)?/i);
+    if (mlMatch) {
+      const val = parseFloat(mlMatch[1]);
+      const unit = (mlMatch[2] || "pt").toLowerCase();
+      const pt = unit === "in" ? val * 72 : unit === "cm" ? val * 28.35 : unit === "em" ? val * 12 : unit === "px" ? val * 0.75 : val;
+      if (pt >= 20) {
+        const lvl = pt >= 72 ? 3 : pt >= 48 ? 2 : 1;
+        out.push(`padding-left:${lvl * 20}px`);
+      }
+    }
+    const fw = (st.fontWeight || "").toLowerCase();
+    if (fw === "bold" || Number(fw) >= 600) out.push("font-weight:bold");
+    if ((st.fontStyle || "").toLowerCase() === "italic") out.push("font-style:italic");
+    const td = ((st.textDecoration || "") + " " + (st.textDecorationLine || "")).toLowerCase();
+    const tdParts = [];
+    if (td.includes("underline")) tdParts.push("underline");
+    if (td.includes("line-through")) tdParts.push("line-through");
+    if (tdParts.length) out.push(`text-decoration:${tdParts.join(" ")}`);
+    const rawColor = el.tagName === "FONT" ? (el.getAttribute("color") || st.color) : st.color;
+    const safeColor = normalizeColor(rawColor);
+    if (safeColor && !["#000000", "#000", "rgb(0, 0, 0)", "#111827", "#0f172a"].includes(safeColor.toLowerCase())) {
+      out.push(`color:${safeColor}`);
+    }
+    const rawBg = (st.backgroundColor || st.background || "").toLowerCase();
+    if (rawBg && !["transparent", "none", "white", "#fff", "#ffffff", "rgba(0, 0, 0, 0)"].includes(rawBg)) {
+      const safeBg = normalizeColor(rawBg);
+      if (safeBg) out.push(`background-color:${safeBg}`);
+    }
+    const va = (st.verticalAlign || "").toLowerCase();
+    if (va === "super" || va === "sub") out.push(`vertical-align:${va}`);
+    return out.join(";");
+  }
+
+  function hasPageBreak(el) {
+    const rawStyle = (el.getAttribute?.("style") || "").toLowerCase();
+    return /page-break-(before|after)\s*:\s*always|break-(before|after)\s*:\s*page/.test(rawStyle);
+  }
+
+  function cloneCleanNode(node, inSutonny = false) {
+    if (node.nodeType === 3) {
+      let text = (node.nodeValue || "").replace(/\r\n|\r|\n/g, " ");
+      if (typeof autoConvertBijoyFn === "function" && text.trim()) {
+        const res = autoConvertBijoyFn(text, inSutonny);
+        if (res && res.converted) {
+          text = res.text;
+          convertedBijoy = true;
+        }
+      }
+      return document.createTextNode(text);
+    }
+    if (node.nodeType !== 1) return document.createDocumentFragment();
+
+    const tag = node.tagName.toUpperCase();
+    if (["SCRIPT", "STYLE", "XML", "META", "LINK", "TITLE", "IFRAME", "OBJECT", "EMBED"].includes(tag)) {
+      return document.createDocumentFragment();
+    }
+
+    const ff = (node.style?.fontFamily || node.getAttribute?.("face") || "").toLowerCase();
+    const isSutonnyHere = inSutonny || ff.includes("sutonny");
+    const pageBreakBefore = hasPageBreak(node) && /page-break-before\s*:\s*always|break-before\s*:\s*page/i.test(node.getAttribute?.("style") || "");
+    const pageBreakAfter = hasPageBreak(node) && /page-break-after\s*:\s*always|break-after\s*:\s*page/i.test(node.getAttribute?.("style") || "");
+
+    const frag = document.createDocumentFragment();
+    const makeBreakEl = () => {
+      const brk = document.createElement("div");
+      brk.className = "wysiwyg-page-break";
+      brk.setAttribute("contenteditable", "false");
+      brk.setAttribute("data-page-break", "true");
+      brk.innerHTML = "<span>— পাতা বিরতি / Page Break —</span>";
+      return brk;
+    };
+
+    if (pageBreakBefore) frag.appendChild(makeBreakEl());
+
+    if (!ALLOWED_TAGS.has(tag)) {
+      for (const ch of node.childNodes) {
+        frag.appendChild(cloneCleanNode(ch, isSutonnyHere));
+      }
+      if (pageBreakAfter) frag.appendChild(makeBreakEl());
+      return frag;
+    }
+
+    if (tag === "BR") {
+      if (!pageBreakBefore && !pageBreakAfter) frag.appendChild(document.createElement("br"));
+      if (pageBreakAfter) frag.appendChild(makeBreakEl());
+      return frag;
+    }
+    if (tag === "HR") {
+      const hr = document.createElement("hr");
+      hr.className = "rich-divider";
+      frag.appendChild(hr);
+      return frag;
+    }
+
+    const outTag = ["H4", "H5", "H6"].includes(tag) ? "H3" : tag === "FONT" ? "SPAN" : tag;
+    const outEl = document.createElement(outTag.toLowerCase());
+    if (outTag === "TABLE") outEl.className = "rich-table wysiwyg-table";
+    if (outTag === "BLOCKQUOTE") outEl.className = "rich-quote";
+    if (outTag === "CODE") outEl.className = "rich-code";
+    if (outTag === "A") {
+      const href = node.getAttribute("href") || "";
+      if (/^https?:\/\//i.test(href)) {
+        outEl.setAttribute("href", href);
+        outEl.setAttribute("target", "_blank");
+        outEl.setAttribute("rel", "noopener noreferrer");
+        outEl.className = "rich-link";
+      }
+    }
+    const safeStyle = buildSafeStyle(node);
+    if (safeStyle) outEl.setAttribute("style", safeStyle);
+
+    for (const ch of node.childNodes) {
+      outEl.appendChild(cloneCleanNode(ch, isSutonnyHere));
+    }
+
+    frag.appendChild(outEl);
+    if (pageBreakAfter) frag.appendChild(makeBreakEl());
+    return frag;
+  }
+
+  const wrapper = document.createElement("div");
+  for (const ch of doc.body.childNodes) {
+    wrapper.appendChild(cloneCleanNode(ch, false));
+  }
+  return { html: wrapper.innerHTML, convertedBijoy };
+}
+
+/**
+ * Generates a multi-page A4 Word-compatible HTML (.doc) string from a note's title & bodyJson.
+ */
+export function buildWordDocHtml(title, bodyJson) {
+  const doc = decodeBodyJson(bodyJson);
+  const fontCss = fontCssFromFamily(doc.fontFamily);
+  const scale = Math.max(0.8, Math.min(1.5, Number(doc.fontSizeScale || 1.0)));
+  let num = 0;
+
+  const bodyHtml = (doc.blocks || [])
+    .map((b) => {
+      const styleAttr = blockStyleAttr(b);
+      switch (b.type) {
+        case "PAGE_BREAK":
+          num = 0;
+          return `<br clear="all" style="page-break-before:always;mso-break-type:section-break" />`;
+        case "DIVIDER":
+          num = 0;
+          return `<hr style="border:none;border-top:1px solid #cbd5e1;margin:10pt 0" />`;
+        case "H1":
+          num = 0;
+          return `<h1${styleAttr} style="font-size:18pt;color:#1565c0;margin:10pt 0 4pt">${renderInlineMarkup(b.text)}</h1>`;
+        case "H2":
+          num = 0;
+          return `<h2${styleAttr} style="font-size:15pt;color:#1e293b;margin:8pt 0 3pt">${renderInlineMarkup(b.text)}</h2>`;
+        case "H3":
+          num = 0;
+          return `<h3${styleAttr} style="font-size:13pt;color:#334155;margin:6pt 0 2pt">${renderInlineMarkup(b.text)}</h3>`;
+        case "QUOTE":
+          num = 0;
+          return `<blockquote${styleAttr} style="border-left:3pt solid #1565c0;padding-left:10pt;margin:6pt 0;color:#475569;font-style:italic">${renderInlineMarkup(b.text)}</blockquote>`;
+        case "BULLET":
+          num = 0;
+          return `<p${styleAttr} style="margin:2pt 0 2pt 16pt">• ${renderInlineMarkup(b.text)}</p>`;
+        case "NUMBERED":
+          num += 1;
+          return `<p${styleAttr} style="margin:2pt 0 2pt 16pt">${num}. ${renderInlineMarkup(b.text)}</p>`;
+        case "CHECKBOX":
+          num = 0;
+          return `<p${styleAttr} style="margin:2pt 0 2pt 12pt">${b.checked ? "☑" : "☐"} ${renderInlineMarkup(b.text)}</p>`;
+        case "TABLE":
+          num = 0;
+          if (!b.rows || !b.rows.length) return "";
+          return `<table style="width:100%;border-collapse:collapse;margin:8pt 0;font-size:10.5pt">
+            <thead><tr>${(b.rows[0] || []).map((c) => `<th style="border:1px solid #94a3b8;padding:5pt;background:#eef3fb;text-align:left">${renderInlineMarkup(c)}</th>`).join("")}</tr></thead>
+            <tbody>${b.rows.slice(1).map((r) => `<tr>${r.map((c) => `<td style="border:1px solid #cbd5e1;padding:5pt">${renderInlineMarkup(c)}</td>`).join("")}</tr>`).join("")}</tbody>
+          </table>`;
+        case "IMAGE":
+          num = 0;
+          return `<p style="color:#475569;font-style:italic">[Image: ${esc(b.text || b.url || "Image")}]</p>`;
+        default:
+          num = 0;
+          return b.text ? `<p${styleAttr} style="margin:3pt 0">${renderInlineMarkup(b.text)}</p>` : `<p style="margin:3pt 0">&nbsp;</p>`;
+      }
+    })
+    .join("\n");
+
+  const safeTitle = esc(title || "Note");
+  return `<!DOCTYPE html>
+<html xmlns:o="urn:schemas-microsoft-com:office:office"
+      xmlns:w="urn:schemas-microsoft-com:office:word"
+      xmlns="http://www.w3.org/TR/REC-html40">
+<head>
+<meta charset="utf-8" />
+<title>${safeTitle}</title>
+<style>
+  @page { size: A4; margin: 18mm 16mm; }
+  body { font-family: ${fontCss}; font-size: ${(11.5 * scale).toFixed(1)}pt; color: #0f172a; line-height: 1.55; }
+  .doc-title { font-size: 20pt; font-weight: bold; color: #1565c0; border-bottom: 1.5pt solid #cbd5e1; padding-bottom: 6pt; margin-bottom: 12pt; }
+  mark, .rich-highlight { background: #fef08a; color: #1f2937; }
+  code, .rich-code { font-family: Consolas, monospace; background: #f1f5f9; color: #b91c1c; padding: 1pt 3pt; }
+</style>
+</head>
+<body>
+<div class="doc-title">${safeTitle}</div>
+${bodyHtml}
+</body>
+</html>`;
+}
+
+/**
+ * Generates clean printable A4 HTML for multi-page Print / Save as PDF in the browser.
+ */
+export function buildPrintableNoteHtml(title, bodyJson) {
+  const safeTitle = esc(title || "Note");
+  return `<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="utf-8" />
+<title>${safeTitle}</title>
+<style>
+  @page { size: A4; margin: 16mm; }
+  body { font-family: system-ui, -apple-system, "Noto Sans Bengali", "Segoe UI", sans-serif; color: #0f172a; margin: 0; padding: 0; line-height: 1.55; }
+  h1.print-title { font-size: 22pt; color: #1565c0; border-bottom: 2px solid #dbe3ef; padding-bottom: 8px; margin: 0 0 14px; }
+  .rich-h1 { font-size: 17pt; color: #1565c0; margin: 12px 0 4px; }
+  .rich-h2 { font-size: 14pt; margin: 10px 0 4px; }
+  .rich-h3 { font-size: 12pt; margin: 8px 0 3px; }
+  .rich-p { margin: 4px 0; }
+  .rich-bullet { margin: 3px 0; padding-left: 8px; }
+  .rich-quote { border-left: 4px solid #1565c0; background: #f1f5f9; padding: 8px 12px; margin: 8px 0; font-style: italic; }
+  .rich-divider { border: none; border-top: 1px solid #cbd5e1; margin: 12px 0; }
+  .rich-page-break { page-break-before: always; break-before: page; height: 0; visibility: hidden; }
+  .rich-table { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 10.5pt; }
+  .rich-table th, .rich-table td { border: 1px solid #94a3b8; padding: 6px 8px; text-align: left; }
+  .rich-table th { background: #eef3fb; }
+  .rich-highlight { background: #fef08a; color: #1f2937; padding: 0 3px; }
+  .rich-code { font-family: Consolas, monospace; background: #f1f5f9; color: #b91c1c; padding: 1px 4px; border-radius: 3px; }
+  .rich-check { display: flex; align-items: center; gap: 6px; margin: 3px 0; }
+  .rich-check.checked span { text-decoration: line-through; color: #64748b; }
+  .rich-link { color: #1565c0; }
+</style>
+</head>
+<body>
+<h1 class="print-title">${safeTitle}</h1>
+${renderRichBlocksHtml(bodyJson, "print")}
+<script>window.onload = function(){ setTimeout(function(){ window.print(); }, 250); };</script>
+</body>
+</html>`;
 }
 
 export const STRINGS = {

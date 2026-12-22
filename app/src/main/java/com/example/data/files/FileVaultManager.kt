@@ -604,6 +604,10 @@ class FileVaultManager(
                 val jcXml = if (align != "left") "<w:jc w:val=\"$align\"/>" else ""
 
                 when {
+                    trimmed == "===PAGEBREAK===" || trimmed.equals("[PAGEBREAK]", ignoreCase = true) -> {
+                        numCounter = 0
+                        xmlParts.add("<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>")
+                    }
                     trimmed == "---" || trimmed == "***" -> {
                         numCounter = 0
                         xmlParts.add("<w:p><w:pPr><w:pBdr><w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"1\" w:color=\"CBD5E1\"/></w:pBdr></w:pPr><w:r><w:t></w:t></w:r></w:p>")
@@ -677,18 +681,46 @@ class FileVaultManager(
 
             val paragraphsXml = xmlParts.joinToString("\n")
             val documentXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-                |<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                |<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
                 |<w:body>
-                |<w:p><w:r><w:rPr><w:b/><w:sz w:val="40"/><w:color w:val="1E1B4B"/></w:rPr><w:t>$escapedTitle</w:t></w:r></w:p>
+                |<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="12" w:space="6" w:color="5B4ED2"/></w:pBdr></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="40"/><w:color w:val="1E1B4B"/></w:rPr><w:t>$escapedTitle</w:t></w:r></w:p>
                 |$paragraphsXml
+                |<w:sectPr>
+                |<w:footerReference w:type="default" r:id="rIdFooter1"/>
+                |<w:pgSz w:w="11906" w:h="16838"/>
+                |<w:pgMar w:top="1080" w:right="1080" w:bottom="1080" w:left="1080" w:header="540" w:footer="540" w:gutter="0"/>
+                |</w:sectPr>
                 |</w:body>
                 |</w:document>""".trimMargin()
+
+            val footerXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+                |<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                |<w:p><w:pPr><w:jc w:val="center"/></w:pPr>
+                |<w:r><w:rPr><w:color w:val="64748B"/><w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">My Notes  •  Page </w:t></w:r>
+                |<w:r><w:fldChar w:fldCharType="begin"/></w:r>
+                |<w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>
+                |<w:r><w:fldChar w:fldCharType="separate"/></w:r>
+                |<w:r><w:t>1</w:t></w:r>
+                |<w:r><w:fldChar w:fldCharType="end"/></w:r>
+                |<w:r><w:rPr><w:color w:val="64748B"/><w:sz w:val="18"/></w:rPr><w:t xml:space="preserve"> / </w:t></w:r>
+                |<w:r><w:fldChar w:fldCharType="begin"/></w:r>
+                |<w:r><w:instrText xml:space="preserve"> NUMPAGES </w:instrText></w:r>
+                |<w:r><w:fldChar w:fldCharType="separate"/></w:r>
+                |<w:r><w:t>1</w:t></w:r>
+                |<w:r><w:fldChar w:fldCharType="end"/></w:r>
+                |</w:p></w:ftr>""".trimMargin()
+
+            val documentRelsXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+                |<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                |<Relationship Id="rIdFooter1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>
+                |</Relationships>""".trimMargin()
 
             val contentTypes = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
                 |<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
                 |<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
                 |<Default Extension="xml" ContentType="application/xml"/>
                 |<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+                |<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>
                 |</Types>""".trimMargin()
 
             val rels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -703,6 +735,14 @@ class FileVaultManager(
 
                 zos.putNextEntry(ZipEntry("_rels/.rels"))
                 zos.write(rels.toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+
+                zos.putNextEntry(ZipEntry("word/_rels/document.xml.rels"))
+                zos.write(documentRelsXml.toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+
+                zos.putNextEntry(ZipEntry("word/footer1.xml"))
+                zos.write(footerXml.toByteArray(Charsets.UTF_8))
                 zos.closeEntry()
 
                 zos.putNextEntry(ZipEntry("word/document.xml"))

@@ -974,5 +974,142 @@ class InvestigationProSecurityAndSyncTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `word html paste converter preserves formatting tables page breaks and converts sutonnymj`() {
+        val wordHtml = """
+            <html><body>
+            <!--[if gte mso 9]><xml><w:WordDocument></w:WordDocument></xml><![endif]-->
+            <h1 style="text-align:center">Report Heading</h1>
+            <p style="margin-left:36pt"><b>Bold</b> <i>Italic</i> <u>Under</u> <s>Strike</s> <mark>Mark</mark> <span style="color:#DC2626">Red</span> H<sub>2</sub>O X<sup>2</sup> <a href="https://example.com">Ref</a><o:p></o:p></p>
+            <p style="font-family:SutonnyMJ">evsjv‡`k</p>
+            <ul class="MsoListParagraph"><li>One</li><li>Two</li></ul>
+            <table><tr><th>Col A</th><th>Col B</th></tr><tr><td>Val 1</td><td>Val 2</td></tr></table>
+            <p style="page-break-before:always">Page Two Text</p>
+            </body></html>
+        """.trimIndent()
+
+        assertTrue(com.example.core.WordHtmlPasteConverter.isLikelyRichHtml(wordHtml))
+        val res = com.example.core.WordHtmlPasteConverter.convertHtmlToMarkup(wordHtml)
+        assertTrue(res.convertedBijoy)
+        val markup = res.markup
+        assertTrue(markup.contains("{align:CENTER} # Report Heading"))
+        assertTrue(markup.contains("**Bold**"))
+        assertTrue(markup.contains("_Italic_"))
+        assertTrue(markup.contains("__Under__"))
+        assertTrue(markup.contains("~~Strike~~"))
+        assertTrue(markup.contains("==Mark=="))
+        assertTrue(markup.contains("{{color:#DC2626}}Red{{/color}}"))
+        assertTrue(markup.contains("H{{sub}}2{{/sub}}O"))
+        assertTrue(markup.contains("X{{sup}}2{{/sup}}"))
+        assertTrue(markup.contains("[Ref](https://example.com)"))
+        assertTrue(markup.contains("বাংলাদেশ"))
+        assertTrue(markup.contains("- One"))
+        assertTrue(markup.contains("| **Col A** | **Col B** |"))
+        assertTrue(markup.contains("| Val 1 | Val 2 |"))
+        assertTrue(markup.contains("===PAGEBREAK==="))
+        assertTrue(markup.contains("Page Two Text"))
+    }
+
+    @Test
+    fun `page break round trips through editor state and rich note parser`() {
+        val state = RichEditorState.fromMarkup("Page 1").insertPageBreak()
+            .applyTextFieldChange(TextFieldValue("Page 1\n── পাতা বিরতি / Page Break ──\nPage 2", TextRange("Page 1\n── পাতা বিরতি / Page Break ──\nPage 2".length)))
+        val markup = state.toMarkup()
+        assertTrue(markup.contains("Page 1\n===PAGEBREAK===\nPage 2"))
+
+        val reparsed = RichEditorState.fromMarkup(markup)
+        assertEquals(EditorLineKind.PAGE_BREAK, reparsed.lines[1].kind)
+
+        val doc = RichNoteParser.fromMarkup(markup)
+        assertEquals("PAGE_BREAK", doc.blocks[1].type)
+        assertEquals("PAGE_BREAK", RichNoteParser.decode(RichNoteParser.encode(doc)).blocks[1].type)
+        assertEquals(markup, RichNoteParser.toMarkup(doc))
+    }
+
+    @Test
+    fun `docx exporter writes multi page xml with page break sectPr and page number footer`() {
+        runBlocking {
+            val res = fileVault.exportTextToWordDocx(
+                title = "MultiPage Test",
+                body = "First page line\n===PAGEBREAK===\nSecond page line",
+                filenameBase = "MultiPage_Test"
+            )
+            assertTrue(res.isSuccess)
+            val docx = res.getOrThrow()
+            assertTrue(docx.exists())
+
+            java.util.zip.ZipFile(docx).use { zf ->
+                val docXml = zf.getInputStream(zf.getEntry("word/document.xml")).bufferedReader().readText()
+                val footerXml = zf.getInputStream(zf.getEntry("word/footer1.xml")).bufferedReader().readText()
+                val relsXml = zf.getInputStream(zf.getEntry("word/_rels/document.xml.rels")).bufferedReader().readText()
+                val contentTypes = zf.getInputStream(zf.getEntry("[Content_Types].xml")).bufferedReader().readText()
+
+                assertTrue(docXml.contains("<w:br w:type=\"page\"/>"))
+                assertTrue(docXml.contains("<w:sectPr>"))
+                assertTrue(docXml.contains("w:w=\"11906\" w:h=\"16838\""))
+                assertTrue(footerXml.contains("PAGE"))
+                assertTrue(footerXml.contains("NUMPAGES"))
+                assertTrue(relsXml.contains("footer1.xml"))
+                assertTrue(contentTypes.contains("/word/footer1.xml"))
+            }
+            docx.delete()
+        }
+    }
+
+    @Test
+    fun `drive api client retries once on 401 using silent token refresher`() = runBlocking {
+        // Test both empty-token silent refresh AND automatic 401 retry without relying on AndroidKeyStore
+        prefs.saveGoogleAccountAndToken("test@example.com", "Test User", null, true)
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        val network = cm.activeNetwork
+        if (network != null) {
+            val caps = cm.getNetworkCapabilities(network)
+            if (caps != null) {
+                org.robolectric.Shadows.shadowOf(caps)
+                    .addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            }
+        }
+        var refreshCalls = 0
+        val seenAuthHeaders = mutableListOf<String?>()
+
+        val fakeClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val auth = req.header("Authorization")
+                seenAuthHeaders.add(auth)
+                val code = if (auth == "Bearer expired-token") 401 else 200
+                val body = if (code == 200) {
+                    """{"startPageToken":"42"}"""
+                } else {
+                    """{"error":{"message":"Invalid Credentials"}}"""
+                }
+                okhttp3.Response.Builder()
+                    .request(req)
+                    .protocol(okhttp3.Protocol.HTTP_1_1)
+                    .code(code)
+                    .message(if (code == 200) "OK" else "Unauthorized")
+                    .body(with(okhttp3.ResponseBody.Companion) { body.toResponseBody(null) })
+                    .build()
+            }
+            .build()
+
+        val apiWithRefresh = DriveApiClient(
+            context = context,
+            preferences = prefs,
+            okHttpClient = fakeClient,
+            tokenRefresher = {
+                refreshCalls++
+                if (refreshCalls == 1) "expired-token" else "fresh-token"
+            }
+        )
+
+        val result = apiWithRefresh.getStartPageToken()
+        assertTrue(result is com.example.data.drive.DriveResult.Success)
+        assertEquals("42", (result as com.example.data.drive.DriveResult.Success).data)
+        assertEquals(2, refreshCalls)
+        assertEquals(listOf("Bearer expired-token", "Bearer fresh-token"), seenAuthHeaders)
+    }
 }
+
 

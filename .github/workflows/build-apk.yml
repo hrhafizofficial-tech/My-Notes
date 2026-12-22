@@ -98,9 +98,8 @@ jobs:
           path: MyNotes-debug.apk
           if-no-files-found: error
 
-      - name: Publish APK to GitHub Releases
+      - name: Prepare Release metadata
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
           COMMIT_SHA: ${{ github.sha }}
@@ -108,25 +107,31 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
-
           if [ "$REF_TYPE" = "tag" ]; then
             RELEASE_TAG="$REF_NAME"
             RELEASE_TITLE="My Notes ${REF_NAME} (Build #${RUN_NUMBER})"
           else
-            RELEASE_TAG="latest"
+            RELEASE_TAG="v${APP_VERSION_NAME}-build.${RUN_NUMBER}"
             RELEASE_TITLE="My Notes v${APP_VERSION_NAME} (Build #${RUN_NUMBER})"
           fi
-
           SHORT_SHA="${COMMIT_SHA:0:7}"
           APK_SIZE="$(du -h MyNotes-debug.apk | cut -f1)"
           APK_SHA256="$(sha256sum MyNotes-debug.apk | cut -d' ' -f1)"
           BUILD_TIME="$(date -u '+%Y-%m-%d %H:%M UTC')"
+
+          {
+            echo "RELEASE_TAG=$RELEASE_TAG"
+            echo "RELEASE_TITLE=$RELEASE_TITLE"
+            echo "APK_SIZE=$APK_SIZE"
+            echo "APK_SHA256=$APK_SHA256"
+          } >> "$GITHUB_ENV"
 
           cat > release_notes.md <<EOF
           ## My Notes APK
 
           - **Version:** \`v${APP_VERSION_NAME}\` (versionCode \`${APP_VERSION_CODE}\`)
           - **Build:** \`#${RUN_NUMBER}\`
+          - **Tag:** \`${RELEASE_TAG}\`
           - **Commit:** \`${SHORT_SHA}\`
           - **Trigger:** \`${EVENT_NAME}\`
           - **Built at:** ${BUILD_TIME}
@@ -136,53 +141,29 @@ jobs:
           > **Update Note:** Signed with the project's consistent keystore so you can install/update directly over your existing **My Notes** app without losing saved notes, categories, tasks, or files (do not uninstall first).
           EOF
 
-          # Ensure rolling 'latest' tag points to the exact commit built by this run
-          if [ "$RELEASE_TAG" = "latest" ]; then
-            git tag -f "$RELEASE_TAG" "$COMMIT_SHA"
-            if ! git push -f origin "refs/tags/${RELEASE_TAG}"; then
-              echo "::error::Could not push tag '${RELEASE_TAG}'. Go to GitHub Settings -> Actions -> General -> Workflow permissions and select 'Read and write permissions'."
-              exit 1
-            fi
-          fi
+      - name: Publish APK to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: ${{ env.RELEASE_TITLE }}
+          body_path: release_notes.md
+          target_commitish: ${{ github.sha }}
+          draft: false
+          prerelease: false
+          make_latest: "true"
+          fail_on_unmatched_files: true
+          files: MyNotes-debug.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-          set +e
-          VIEW_OUT="$(gh release view "$RELEASE_TAG" 2>&1)"
-          VIEW_CODE=$?
-          set -e
-
-          if [ "$VIEW_CODE" -eq 0 ]; then
-            gh release edit "$RELEASE_TAG" \
-              --title "$RELEASE_TITLE" \
-              --notes-file release_notes.md \
-              --draft=false \
-              --prerelease=false \
-              --latest \
-              --target "$COMMIT_SHA"
-            gh release upload "$RELEASE_TAG" MyNotes-debug.apk --clobber
-          elif echo "$VIEW_OUT" | grep -qiE "not found|release not found"; then
-            gh release create "$RELEASE_TAG" MyNotes-debug.apk \
-              --title "$RELEASE_TITLE" \
-              --notes-file release_notes.md \
-              --latest \
-              --target "$COMMIT_SHA"
-          else
-            echo "::error::Failed to check GitHub Release '${RELEASE_TAG}': ${VIEW_OUT}. Verify Settings -> Actions -> General -> Workflow permissions is set to 'Read and write permissions'."
-            exit 1
-          fi
-
-          RELEASE_URL="$(gh release view "$RELEASE_TAG" --json url --jq '.url')"
-          ASSET_FOUND="$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' | grep -Fx 'MyNotes-debug.apk' || true)"
-          if [ -z "$ASSET_FOUND" ]; then
-            echo "::error::Release '${RELEASE_TAG}' did not contain MyNotes-debug.apk after upload!"
-            exit 1
-          fi
-
-          echo "Published Release APK successfully: $RELEASE_URL"
+      - name: Write workflow summary
+        run: |
           {
             echo "### Release APK Published"
             echo ""
-            echo "- **Release:** [${RELEASE_TITLE}](${RELEASE_URL})"
+            echo "- **Release:** ${RELEASE_TITLE}"
             echo "- **Tag:** \`${RELEASE_TAG}\` (\`Latest\`)"
             echo "- **APK:** \`MyNotes-debug.apk\` (${APK_SIZE})"
             echo "- **SHA-256:** \`${APK_SHA256}\`"
+            echo "- **URL:** https://github.com/${{ github.repository }}/releases/tag/${RELEASE_TAG}"
           } >> "$GITHUB_STEP_SUMMARY"
